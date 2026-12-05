@@ -29,6 +29,11 @@ from diffusers import DDPMScheduler
 from diffusers.optimization import get_scheduler
 
 from dataset import LeRobotPolicyConfig, LeRobotPolicyDataset
+from examples.baselines.lerobot_dataset.normalizer import (
+    configure_training_normalization,
+    load_normalization_metadata,
+    save_normalization_metadata,
+)
 from policy_model import ConditionalUnet1D, AlignmentTransformer, get_resnet, replace_bn_with_gn
 
 import sys
@@ -67,6 +72,8 @@ def parse_args(input_args=None):
     parser.add_argument("--checkpointing_steps", type=int, default=5000)
     parser.add_argument("--checkpoints_total_limit", type=int, default=2)
     parser.add_argument("--resume_from_checkpoint", type=str, default=None)
+    parser.add_argument("--normalization-mode", "--normalization_mode",
+                        choices=("auto", "shared", "per_task"), default="auto")
     parser.add_argument("--finetune_from_checkpoint",type=str,default=None)
     parser.add_argument("--gradient_accumulation_steps", type=int, default=1)
     parser.add_argument("--gradient_checkpointing", action="store_true")
@@ -721,12 +728,50 @@ def main(args):
         robot_idm_cache_dir=args.robot_idm_cache_dir,
         robot_frame_gap=args.robot_frame_gap,
     )
+    def find_latest_checkpoint(output_dir):
+        if not os.path.isdir(output_dir):
+            return None
+
+        # Prefer restoring an epoch-boundary checkpoint first
+        epoch_checkpoints = [
+            d for d in os.listdir(output_dir)
+            if d.startswith("epoch-") and d.split("-")[-1].isdigit()
+        ]
+        if epoch_checkpoints:
+            epoch_checkpoints = sorted(epoch_checkpoints, key=lambda x: int(x.split("-")[-1]))
+            return os.path.join(output_dir, epoch_checkpoints[-1])
+
+        # Fall back to legacy step-based checkpoints
+        step_checkpoints = [
+            d for d in os.listdir(output_dir)
+            if d.startswith("checkpoint-") and d.split("-")[-1].isdigit()
+        ]
+        if not step_checkpoints:
+            return None
+
+        step_checkpoints = sorted(step_checkpoints, key=lambda x: int(x.split("-")[-1]))
+        return os.path.join(output_dir, step_checkpoints[-1])
+
+    if args.resume_from_checkpoint == "latest":
+        ckpt_path = find_latest_checkpoint(args.output_dir)
+        if ckpt_path is None:
+            logger.info("No checkpoint found for resume_from_checkpoint=latest. Starting from scratch.")
+            args.resume_from_checkpoint = None
+        else:
+            args.resume_from_checkpoint = ckpt_path
+
     dataset = LeRobotPolicyDataset(
         cfg=dataset_cfg,
         train=True,
         depth_processor=depth_processor,
     )
 
+    source = args.resume_from_checkpoint or args.finetune_from_checkpoint
+    normalization_stats = configure_training_normalization(
+        dataset.paired_dataset.sim_dataset,
+        load_normalization_metadata(source) if source else None,
+        mode=args.normalization_mode,
+    )
     build_human_idm_cache_if_needed(
         dataset=dataset,
         depth_processor=depth_processor,
@@ -798,39 +843,7 @@ def main(args):
     warned_robot_idm_cache_fallback = False
     warned_human_idm_cache_fallback = False
 
-    def find_latest_checkpoint(output_dir):
-        if not os.path.isdir(output_dir):
-            return None
-
-        # Prefer restoring an epoch-boundary checkpoint first
-        epoch_checkpoints = [
-            d for d in os.listdir(output_dir)
-            if d.startswith("epoch-") and d.split("-")[-1].isdigit()
-        ]
-        if epoch_checkpoints:
-            epoch_checkpoints = sorted(epoch_checkpoints, key=lambda x: int(x.split("-")[-1]))
-            return os.path.join(output_dir, epoch_checkpoints[-1])
-
-        # Fall back to legacy step-based checkpoints
-        step_checkpoints = [
-            d for d in os.listdir(output_dir)
-            if d.startswith("checkpoint-") and d.split("-")[-1].isdigit()
-        ]
-        if not step_checkpoints:
-            return None
-
-        step_checkpoints = sorted(step_checkpoints, key=lambda x: int(x.split("-")[-1]))
-        return os.path.join(output_dir, step_checkpoints[-1])
-
     if args.resume_from_checkpoint:
-        if args.resume_from_checkpoint == "latest":
-            ckpt_path = find_latest_checkpoint(args.output_dir)
-            if ckpt_path is None:
-                logger.info("No checkpoint found for resume_from_checkpoint=latest. Starting from scratch.")
-                args.resume_from_checkpoint = None
-            else:
-                args.resume_from_checkpoint = ckpt_path
-
         if args.resume_from_checkpoint:
             accelerator.load_state(args.resume_from_checkpoint)
             ckpt_name = os.path.basename(args.resume_from_checkpoint.rstrip("/"))
@@ -1182,6 +1195,8 @@ def main(args):
                 if global_step % args.checkpointing_steps == 0:
                     save_path = os.path.join(args.output_dir, f"checkpoint-{global_step}")
                     accelerator.save_state(save_path)
+                    if accelerator.is_main_process:
+                        save_normalization_metadata(save_path, normalization_stats)
                     logger.info(f"Saved state to {save_path}")
 
                     if accelerator.is_main_process:
@@ -1206,6 +1221,7 @@ def main(args):
         if accelerator.is_main_process:
             epoch_ckpt_path = os.path.join(args.output_dir, f"epoch-{epoch + 1}")
             accelerator.save_state(epoch_ckpt_path)
+            save_normalization_metadata(epoch_ckpt_path, normalization_stats)
 
             epoch_state = {
                 "global_step": int(global_step),
@@ -1235,6 +1251,7 @@ def main(args):
         final_path = os.path.join(args.output_dir, f"checkpoint-{global_step}")
         if not os.path.exists(final_path):
             accelerator.save_state(final_path)
+            save_normalization_metadata(final_path, normalization_stats)
             logger.info(f"Saved final state to {final_path}")
     accelerator.end_training()
 

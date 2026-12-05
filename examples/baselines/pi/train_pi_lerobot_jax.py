@@ -47,6 +47,11 @@ from examples.baselines.lerobot_dataset.lerobot_paired_dataset import (
     PairedDatasetConfig,
 )
 from examples.baselines.lerobot_dataset.trajectory_metrics import EpisodeActionBuffer
+from examples.baselines.lerobot_dataset.normalizer import (
+    configure_training_normalization,
+    load_normalization_metadata,
+    save_normalization_metadata,
+)
 from examples.baselines.pi.utils.utils import worker_init_fn
 
 try:
@@ -1366,8 +1371,18 @@ class PiJaxFineTuner:
             self.args.cleanup_tmp_checkpoint_dirs,
             self.args.checkpoint_timeout_secs,
         )
+        trajectory_dataset = (
+            self.dataset.robot_dataset if self.args.data_domain == "robot" else self.dataset.sim_dataset
+        )
+        self.normalization_stats = configure_training_normalization(
+            trajectory_dataset,
+            load_normalization_metadata(self.args.output_dir) if resuming else None,
+            mode=self.args.normalization_mode,
+        )
         if resuming:
             self.train_state = restore_state(self.checkpoint_manager, self.train_state)
+        if jax.process_index() == 0:
+            save_normalization_metadata(self.args.output_dir, self.normalization_stats)
 
     def setup_eval(self):
         from examples.baselines.lerobot_dataset.evaluate_processor import (
@@ -1414,6 +1429,7 @@ class PiJaxFineTuner:
             sim_dataset_file=args.sim_dataset_file,
             sim_task_description_file=args.sim_task_desc_file,
             sim_state_type=args.sim_state_type,
+            normalization_stats=self.normalization_stats,
             task_mapping_file=args.task_mapping_file,
             vla=args.vla,
         )
@@ -1523,6 +1539,8 @@ def parse_args():
     parser.add_argument("--exp_name", type=str, default=None)
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--normalization-mode", "--normalization_mode",
+                        choices=("auto", "shared", "per_task"), default="auto")
     parser.add_argument("--pi05", action="store_true")
 
     parser.add_argument("--env_id", type=str, default="L0_TwoRobotStirSpoon-v1")

@@ -122,9 +122,12 @@ class Gr00tN1d6Pipeline(ModelPipeline):
     def _create_dataset(self, save_cfg_dir: Path):
         """Create appropriate dataset based on task and mode."""
 
-        if self.config.training.start_from_checkpoint is not None:
+        processor_checkpoint = self.config.training.start_from_checkpoint
+        if self.config.data.fit_stats_on_selected_episodes and self.config.training.resume_from_checkpoint:
+            processor_checkpoint = self.config.training.resume_from_checkpoint
+        if processor_checkpoint is not None:
             processor = AutoProcessor.from_pretrained(
-                self.config.training.start_from_checkpoint,
+                processor_checkpoint,
                 # Overrides
                 modality_configs=self.config.data.modality_configs,
                 image_crop_size=self.model_config.image_crop_size,

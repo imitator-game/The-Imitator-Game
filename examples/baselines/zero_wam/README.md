@@ -28,6 +28,13 @@ Run commands from the repository root in a Zero-WAM environment. Keep foundation
 | Training | 60 epochs; cosine LR 1e-4 → 1e-6 after warmup |
 | Evaluation | 500 controls, CFG 5, video/action 50 denoising steps; first 16 actions, then 32 |
 
+Zero-WAM's `fit_statistics` computes one global state/action scale from every
+selected training episode. The full-state checkpoint stores that JSON under
+`native_config.ig_normalization`, and evaluation restores it before any rollout.
+Seen and unseen tasks therefore use the training action space. A legacy
+checkpoint without `ig_normalization` keeps the repository-level normalizer
+path for backward compatibility.
+
 ## Training budget
 
 We follow Zero-WAM's chunk-based training, using one complete IG robot episode per sample. One forward pass supervises several chunks in parallel. Each latent after the initial one covers 16 control steps. Many IG baselines instead create a sliding-window sample at each control step, so their epochs contain more samples and parameter updates.

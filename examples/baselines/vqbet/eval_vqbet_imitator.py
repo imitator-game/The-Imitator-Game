@@ -17,6 +17,7 @@ import torch
 from tqdm import tqdm
 import pandas as pd
 
+from examples.baselines.lerobot_dataset.normalizer import checkpoint_normalization_stats
 from examples.baselines.lerobot_dataset.evaluate_processor import (
     HumanVideoSimEvaluateProcessor,
     HumanVideoSimEvaluateProcessorConfig,
@@ -54,6 +55,7 @@ def parse_args():
                         help="Path to model checkpoint")
 
     # Data configs
+    parser.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     parser.add_argument("--sim-config", type=str,
                         default="examples/baselines/lerobot_dataset/config/sim_config.json")
     parser.add_argument("--human-config", type=str,
@@ -365,6 +367,7 @@ def load_agent_from_checkpoint(checkpoint_path: str, args, device):
         'use_language_prompt': (training_args.input_mode == 'language_only'),
         'act_window_size':  training_args.act_window_size,
         'obs_horizon':      training_args.obs_horizon,
+        'normalization_stats': checkpoint_normalization_stats(checkpoint, args.normalization_mode),
     }
     return agent, model_config
 
@@ -844,6 +847,7 @@ def main():
         sim_root=args.sim_root,
         sim_split="train",
         sim_dataset_file=args.sim_config,
+        normalization_stats=model_config['normalization_stats'],
         sim_task_description_file=args.sim_task_desc,
         sim_state_type=model_config['state_type'],
         sim_single_arm=model_config['single_arm'],

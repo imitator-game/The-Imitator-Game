@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 GPU_45="${GPU_45:-0}"
 GPU_30="${GPU_30:-1}"
 GPU_15="${GPU_15:-2}"
@@ -11,6 +13,7 @@ GPU_15="${GPU_15:-2}"
 run_pi() {
   local gpu="$1" tag="$2" human_dataset_file="$3" epochs="$4"
   CUDA_VISIBLE_DEVICES="$gpu" python -m examples.baselines.pi.train_pi_lerobot_jax \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --pretrained_model_path "$PI_PRETRAIN_PATH" \
     --output_dir "runs/pi_lerobot_jax_${tag}_h200" \
     --exp_name "pi_jax_${tag}_h200" \

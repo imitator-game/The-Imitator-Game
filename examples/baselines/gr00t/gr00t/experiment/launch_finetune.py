@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import tyro
+from omegaconf import OmegaConf
 
 from gr00t.configs.base_config import get_default_config
 from gr00t.configs.finetune_config import FinetuneConfig
@@ -253,6 +254,22 @@ if __name__ == "__main__":
     config.training.gradient_accumulation_steps = ft_config.gradient_accumulation_steps
     config.training.output_dir = ft_config.output_dir
     config.training.resume_from_checkpoint = ft_config.resume_from_checkpoint
+    stats_scope = ft_config.fit_stats_on_selected_episodes
+    if ft_config.resume_from_checkpoint:
+        resume_dir = Path(ft_config.resume_from_checkpoint)
+        scope_file = resume_dir / "experiment_cfg" / "conf.yaml"
+        if not scope_file.is_file():
+            scope_file = resume_dir.parent / "experiment_cfg" / "conf.yaml"
+        if scope_file.is_file():
+            checkpoint_scope = OmegaConf.select(
+                OmegaConf.load(scope_file), "data.fit_stats_on_selected_episodes", default=False
+            )
+        else:
+            checkpoint_scope = False
+        if stats_scope is not None and stats_scope != checkpoint_scope:
+            raise ValueError("Requested GR00T stats scope does not match the resume checkpoint.")
+        stats_scope = checkpoint_scope
+    config.data.fit_stats_on_selected_episodes = True if stats_scope is None else stats_scope
     config.training.save_steps = ft_config.save_steps
     config.training.save_total_limit = ft_config.save_total_limit
     config.training.num_gpus = ft_config.num_gpus

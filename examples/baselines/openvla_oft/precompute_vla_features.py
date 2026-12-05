@@ -76,6 +76,11 @@ from examples.baselines.openvla_oft.prismatic.extern.hf.modeling_prismatic impor
 from examples.baselines.openvla_oft.prismatic.vla.action_tokenizer import ActionTokenizer
 from examples.baselines.openvla_oft.prismatic.vla.constants import ACTION_DIM, NUM_ACTIONS_CHUNK
 from examples.baselines.openvla_oft.timing_debug import print_timing, should_emit
+from examples.baselines.lerobot_dataset.normalizer import (
+    configure_training_normalization,
+    load_normalization_metadata,
+    save_normalization_metadata,
+)
 from examples.baselines.openvla_oft.train_openvla import openvla_collate_fn
 from examples.baselines.openvla_oft.utils.utils import worker_init_fn
 
@@ -936,6 +941,13 @@ def main():
 
     print("[Precompute] Building dataset ...")
     dataset = _build_dataset(args, processor, action_tokenizer)
+    existing_cache = os.path.exists(meta_path) or bool(load_normalization_metadata(args.cache_dir))
+    normalization_stats = configure_training_normalization(
+        dataset.paired_dataset.sim_dataset,
+        load_normalization_metadata(args.cache_dir) if existing_cache else None,
+        mode=args.normalization_mode,
+    )
+    save_normalization_metadata(args.cache_dir, normalization_stats)
     N       = len(dataset)
     estimated_gb = N * int(np.prod(feat_shape)) * 2 / 1e9
     print(f"[Precompute] Dataset: {N:,} samples, estimated feat cache: {estimated_gb:.1f} GB")
@@ -1009,6 +1021,8 @@ def _parse_args():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--cache_dir", required=True)
+    p.add_argument("--normalization-mode", "--normalization_mode",
+                   choices=("auto", "shared", "per_task"), default="auto")
     p.add_argument("--force", action="store_true", default=False)
     p.add_argument("--shard_size", type=int, default=10_000,
                    help="Samples per shard. Each shard held in RAM during forward, "

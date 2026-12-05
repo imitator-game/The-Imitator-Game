@@ -48,6 +48,10 @@ from examples.baselines.openvla_oft.utils.make_env import (
     parse_optional_bool_flag,
 )
 from examples.baselines.openvla_oft.normalizer import ActionNormalizer as OpenVLAActionNormalizer
+from examples.baselines.lerobot_dataset.normalizer import (
+    checkpoint_normalization_stats,
+    load_normalization_metadata,
+)
 from examples.baselines.lerobot_dataset.normalizer import ActionNormalizer as LeRobotActionNormalizer
 from examples.baselines.lerobot_dataset.evaluate_processor import (
     HumanVideoSimEvaluateProcessor,
@@ -187,7 +191,7 @@ def _resolve_eval_env_spec(args, sim_task_ids: List[str]) -> tuple[str, str]:
 # uses HumanVideoSimEvaluateProcessor
 
 
-def _build_evaluate_processor(args) -> HumanVideoSimEvaluateProcessor:
+def _build_evaluate_processor(args, normalization_stats=None) -> HumanVideoSimEvaluateProcessor:
     """
     Create a unified evaluate_processor (consistent with Pi, required)
 
@@ -208,7 +212,11 @@ def _build_evaluate_processor(args) -> HumanVideoSimEvaluateProcessor:
 
     # Check required arguments
     sim_dataset_file = getattr(args, "sim_dataset_file", None)
-    if not sim_dataset_file or not os.path.exists(sim_dataset_file):
+    if normalization_stats is None and getattr(args, "checkpoint_dir", None):
+        normalization_stats = checkpoint_normalization_stats(
+            load_normalization_metadata(args.checkpoint_dir), args.normalization_mode
+        )
+    if normalization_stats is None and (not sim_dataset_file or not os.path.exists(sim_dataset_file)):
         raise FileNotFoundError(
             f"sim_dataset_file not found: {sim_dataset_file}\n"
             "This file is required for LeRobot evaluation."
@@ -221,6 +229,7 @@ def _build_evaluate_processor(args) -> HumanVideoSimEvaluateProcessor:
         sim_root=getattr(args, "sim_root", "data"),
         human_dataset_file=getattr(args, "human_dataset_file", None),
         sim_dataset_file=sim_dataset_file,
+        normalization_stats=normalization_stats,
         human_task_description_file=getattr(args, "human_task_description_file", None),
         sim_task_description_file=getattr(args, "sim_task_description_file", None),
         task_mapping_file=getattr(args, "task_mapping_file", None),
@@ -995,6 +1004,7 @@ def parse_args():
                         default="examples/baselines/lerobot_dataset/task_desc/sim_desc.json")
     parser.add_argument("--task_mapping_file", default="examples/baselines/lerobot_dataset/task_mapping.json")
     parser.add_argument("--sim_root", default="data")
+    parser.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     parser.add_argument("--sim_dataset_file", default=None)
     parser.add_argument("--eval_sim_task_ids", default=None,
                         help="Comma-separated sim_task_id list matching num_eval_envs.")

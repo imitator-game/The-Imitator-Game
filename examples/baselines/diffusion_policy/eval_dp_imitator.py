@@ -27,6 +27,7 @@ from tqdm import tqdm
 import pandas as pd
 
 from examples.baselines.lerobot_dataset.lerobot_paired_dataset import InputMode
+from examples.baselines.lerobot_dataset.normalizer import resolve_normalization_mode
 from examples.baselines.lerobot_dataset.evaluate_processor import (
     HumanVideoSimEvaluateProcessor,
     HumanVideoSimEvaluateProcessorConfig,
@@ -428,7 +429,12 @@ def parse_args():
 
     # Data configs
     parser.add_argument("--sim-config",     type=str,
-                        default="examples/baselines/lerobot_dataset/config/sim_config.json")
+                        default="examples/baselines/lerobot_dataset/config/sim_config.json",
+                        help="Manifest for DTW trajectories and per-task stats in legacy evaluation.")
+    parser.add_argument("--train-sim-config", type=str,
+                        help="Override the task stats manifest in per_task mode.")
+    parser.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"),
+                        default="auto", help="Use the checkpoint's normalization mode in auto.")
     parser.add_argument("--human-config",   type=str,
                         default="examples/baselines/lerobot_dataset/config/human_config.json")
     parser.add_argument("--task-mapping",   type=str,
@@ -510,7 +516,8 @@ def parse_args():
     parser.add_argument("--num-diffusion-iters", type=int, default=100)
 
     # DTW trajectory metrics
-    parser.add_argument("--compute-dtw",   action="store_true", default=True)
+    parser.add_argument("--compute-dtw", action=argparse.BooleanOptionalAction, default=True,
+                        help="Compute DTW metrics using reference robot trajectories.")
     parser.add_argument("--dtw-band-ratio", type=float, default=0.15)
 
     # Output / device
@@ -574,6 +581,9 @@ def load_agent_from_checkpoint(checkpoint_path: str, args, device: torch.device)
     from examples.baselines.diffusion_policy.train_dp_imitator import DPAgent, TrainingArgs
 
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    normalization_mode = resolve_normalization_mode(
+        getattr(args, "normalization_mode", "auto"), checkpoint
+    )
 
     # ── Reconstruct TrainingArgs from saved args ──────────────────────────────
     saved = checkpoint.get("args", {})
@@ -602,11 +612,6 @@ def load_agent_from_checkpoint(checkpoint_path: str, args, device: torch.device)
         task_encoder_type        = _get("task_encoder_type",        args.task_encoder_type),
         task_latent_dim          = _get("task_latent_dim",          args.task_latent_dim),
         task_num_frames          = _get("task_num_frames",          args.task_num_frames),
-        task_seq_len             = _get("task_seq_len",             args.task_seq_len),
-        vocab_size               = _get("vocab_size",               args.vocab_size),
-        max_text_len             = _get("max_text_len",             args.max_text_len),
-        num_tasks                = _get("num_tasks",                args.num_tasks),
-        mano_dim                 = _get("mano_dim",                 args.mano_dim),
         # FrozenVideoBackbone fields — read from checkpoint, CLI overrides allowed
         frozen_backbone_type           = _get("frozen_backbone_type",           args.frozen_backbone_type),
         frozen_backbone_adapter_layers = _get("frozen_backbone_adapter_layers", args.frozen_backbone_adapter_layers),
@@ -658,6 +663,8 @@ def load_agent_from_checkpoint(checkpoint_path: str, args, device: torch.device)
         "single_arm":       training_args.single_arm,
         "pred_horizon":     training_args.pred_horizon,
         "obs_horizon":      training_args.obs_horizon,
+        "normalization_stats": checkpoint.get("normalization_stats"),
+        "normalization_mode": normalization_mode,
     }
     return agent, model_config
 
@@ -870,6 +877,9 @@ def main():
 
     # ── Evaluation processor ──────────────────────────────────────────────────
     print("\n📹 Setting up evaluation processor...")
+    normalization_stats = model_config["normalization_stats"]
+    stats_manifest = args.train_sim_config or args.sim_config
+    print(f"Normalization mode: {model_config['normalization_mode']}")
     evaluate_processor_config = HumanVideoSimEvaluateProcessorConfig(
         human_root=args.human_root,
         human_split="train",
@@ -883,7 +893,8 @@ def main():
         human_fps=30,
         sim_root=args.sim_root,
         sim_split="train",
-        sim_dataset_file=args.sim_config,
+        sim_dataset_file=stats_manifest,
+        normalization_stats=normalization_stats,
         sim_task_description_file=args.sim_task_desc,
         sim_state_type=model_config.get("state_type", args.state_type),
         sim_single_arm=model_config.get("single_arm", args.single_arm),
@@ -901,7 +912,7 @@ def main():
         try:
             action_key = (
                 "action.qpos_gripper_actions"
-                if args.state_type in ("qpos", "mixpos")
+                if model_config["state_type"] in ("qpos", "mixpos")
                 else "action.eepos_gripper_actions"
             )
             dtw_provider = GTTrajectoryProvider(

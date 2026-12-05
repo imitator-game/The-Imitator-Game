@@ -305,6 +305,10 @@ class ParallelEvalScheduler:
         ]
 
         # Optional boolean flags
+        if a.train_sim_config:
+            cmd += ["--train-sim-config", a.train_sim_config]
+        if a.normalization_mode != "auto":
+            cmd += ["--normalization-mode", a.normalization_mode]
         if a.include_depth:  cmd.append("--include-depth")
         if a.single_arm:     cmd.append("--single-arm")
         if a.temporal_agg:   cmd.append("--temporal-agg")
@@ -667,6 +671,10 @@ def parse_args():
     g2.add_argument("--sim-root",             type=str,   default="demos")
     g2.add_argument("--sim-config",           type=str,
                     default="examples/baselines/lerobot_dataset/config/sim_config.json")
+    g2.add_argument("--train-sim-config", type=str,
+                    help="Override the task stats manifest in per_task mode.")
+    g2.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"),
+                    default="auto", help="Use the checkpoint's normalization mode in auto.")
     g2.add_argument("--human-config",         type=str,
                     default="examples/baselines/lerobot_dataset/config/human_config.json")
     g2.add_argument("--task-mapping",         type=str,

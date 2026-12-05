@@ -8,6 +8,7 @@ GPU_45="${GPU_45:-0}"
 GPU_30="${GPU_30:-1}"
 GPU_15="${GPU_15:-2}"
 BACKBONE="${BACKBONE:-dinov2_vitl14}"
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
 
 run_act() {
   local gpu="$1" tag="$2" human_dataset_file="$3" epochs="$4"
@@ -16,6 +17,7 @@ run_act() {
     --sim-root demos/imitator_data \
     --human-dataset-file "$human_dataset_file" \
     --sim-dataset-file "${human_dataset_file/human_/sim_}" \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --task-mapping-file examples/baselines/lerobot_dataset/task_mapping.json \
     --human-task-description-file examples/baselines/lerobot_dataset/task_desc/human_desc.json \
     --sim-task-description-file examples/baselines/lerobot_dataset/task_desc/sim_desc.json \

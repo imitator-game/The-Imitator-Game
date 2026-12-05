@@ -5,6 +5,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 GPU_45="${GPU_45:-0}"
 GPU_30="${GPU_30:-1}"
 GPU_15="${GPU_15:-2}"
@@ -21,6 +23,7 @@ VISION_ENCODER="${VISION_ENCODER:?Set VISION_ENCODER (google/siglip-so400m-patch
 run_rdt() {
   local gpu="$1" tag="$2" human_dataset_file="$3" lang_cache="$4" epochs="$5"
   CUDA_VISIBLE_DEVICES="$gpu" python -m examples.baselines.rdt.train_rdt_lora \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --use_lerobot \
     --lerobot_use_paired_dataset \
     --no-eval \

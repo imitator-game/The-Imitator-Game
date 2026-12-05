@@ -32,7 +32,7 @@ from examples.baselines.lerobot_dataset.evaluate_processor import (
     HumanVideoSimEvaluateProcessorConfig,
 )
 from examples.baselines.lerobot_dataset.lerobot_paired_dataset import TaskMapper
-from examples.baselines.lerobot_dataset.normalizer import ActionNormalizer
+from examples.baselines.lerobot_dataset.normalizer import ActionNormalizer, validate_shared_stats
 
 
 def init_logging() -> None:
@@ -137,8 +137,13 @@ def _state_action_keys(state_type: str) -> tuple[str, str]:
 def build_robot_normalizer(args: argparse.Namespace) -> tuple[ActionNormalizer, dict[str, int]]:
     from examples.baselines.lerobot_dataset.lerobot_dataset import LeRobotDatasetMetadata
 
+    from examples.baselines.pi.eval_pi_lerobot_jax import load_pi_normalization_stats
+
+    shared_stats = load_pi_normalization_stats(args.checkpoint_path, args.normalization_mode)
     state_key, action_key = _state_action_keys(args.robot_state_type)
     normalizer = ActionNormalizer()
+    if shared_stats is not None:
+        validate_shared_stats(shared_stats, state_key, action_key)
     repo_id_to_dataset_idx: dict[str, int] = {}
     with open(args.robot_config, "r") as f:
         dataset_configs = json.load(f)
@@ -146,11 +151,13 @@ def build_robot_normalizer(args: argparse.Namespace) -> tuple[ActionNormalizer, 
     for idx, ds_cfg in enumerate(dataset_configs):
         repo_id = ds_cfg["repo_id"]
         ds_root = os.path.join(args.robot_root, ds_cfg["root"])
-        meta = LeRobotDatasetMetadata(repo_id=repo_id, root=ds_root)
+        stats = shared_stats
+        if stats is None:
+            stats = LeRobotDatasetMetadata(repo_id=repo_id, root=ds_root).stats
         normalizer.add_dataset_stats(
             dataset_idx=idx,
             repo_id=repo_id,
-            stats=meta.stats,
+            stats=stats,
             state_key=state_key,
             action_key=action_key,
             single_arm=args.single_arm,
@@ -355,7 +362,6 @@ def run_mock(args: argparse.Namespace) -> None:
     )
 
     agent = PiJaxRealRobotAgent(args)
-    robot_normalizer, _ = build_robot_normalizer(args)
     desc_resolver = TaskDescriptionResolver(args)
     debug_dir = Path(args.mock_debug_dir)
     debug_dir.mkdir(parents=True, exist_ok=True)
@@ -377,6 +383,13 @@ def run_mock(args: argparse.Namespace) -> None:
             enable_augmentation=False,
         )
     )
+
+    from examples.baselines.pi.eval_pi_lerobot_jax import load_pi_normalization_stats
+
+    shared_stats = load_pi_normalization_stats(args.checkpoint_path, args.normalization_mode)
+    robot_normalizer = robot_ds.normalizer
+    if shared_stats is not None:
+        robot_normalizer.set_shared_stats(shared_stats)
 
     repo_id = args.mock_repo_id
     frame_indices = get_repo_indices(robot_ds, repo_id, args.mock_num_frames)
@@ -824,6 +837,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--single-arm", "--single_arm", dest="single_arm", action="store_true", default=False)
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--video-backend", "--video_backend", dest="video_backend", default="torchcodec")
+    parser.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     parser.add_argument("--normalization-method", "--normalization_method", dest="normalization_method", default="bounds_q99")
 
     parser.add_argument("--action-dim", "--action_dim", dest="action_dim", type=int, default=16)

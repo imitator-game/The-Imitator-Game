@@ -33,6 +33,10 @@ from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
+from examples.baselines.lerobot_dataset.normalizer import (
+    NormalizationMode,
+    configure_training_normalization,
+)
 from examples.baselines.lerobot_dataset.lerobot_paired_dataset import (
     HumanSimPairedDataset,
     PairedDatasetConfig,
@@ -48,6 +52,7 @@ from examples.baselines.encoders.state_encoder import StateEncoder, StateEncoder
 # --------------------------------------------------------------------------- #
 @dataclass
 class TrainingArgs:
+    normalization_mode: NormalizationMode = "auto"
     # Experiment
     exp_name: Optional[str] = None
     seed: int = 1
@@ -286,9 +291,9 @@ def build_dataloader(args: TrainingArgs) -> DataLoader:
 
 
 def save_checkpoint(path: str, agent: TemplateAgent, optimizer: optim.Optimizer,
-                    args: TrainingArgs, epoch: int):
+                    args: TrainingArgs, epoch: int, normalization_stats=None):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"epoch": epoch, "args": vars(args),
+    torch.save({"epoch": epoch, "args": vars(args), "normalization_stats": normalization_stats,
                 "agent_state_dict": agent.state_dict(),
                 "optimizer_state_dict": optimizer.state_dict()}, path)
     print(f"Saved checkpoint: {path}")
@@ -303,6 +308,9 @@ def main():
     writer = SummaryWriter(str(log_dir))
 
     dataloader = build_dataloader(args)
+    normalization_stats = configure_training_normalization(
+        dataloader.dataset.sim_dataset, mode=args.normalization_mode
+    )
     agent = TemplateAgent(args, device)
     optimizer = optim.AdamW([p for p in agent.parameters() if p.requires_grad],
                             lr=args.lr, weight_decay=args.weight_decay)
@@ -324,10 +332,10 @@ def main():
             global_step += 1
         if epoch > 0 and epoch % args.save_epoch_freq == 0:
             save_checkpoint(str(log_dir / "checkpoints" / f"epoch_{epoch}.pt"),
-                            agent, optimizer, args, epoch)
+                            agent, optimizer, args, epoch, normalization_stats)
 
     save_checkpoint(str(log_dir / "checkpoints" / "final_model.pt"),
-                    agent, optimizer, args, args.total_epochs)
+                    agent, optimizer, args, args.total_epochs, normalization_stats)
     writer.close()
 
 

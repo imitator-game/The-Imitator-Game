@@ -379,6 +379,8 @@ class ParallelPiJaxEvalScheduler:
             cmd.append("--compute_dtw")
         for extra in self.args.extra_eval_arg:
             cmd.append(extra)
+        if self.args.normalization_mode != "auto":
+            cmd.extend(["--normalization-mode", self.args.normalization_mode])
         return cmd
 
     def _write_task_result(self, task_name: str, task_result: dict[str, Any]) -> None:
@@ -562,6 +564,7 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Explicit directory for all batch eval outputs. Defaults to runs/<checkpoint_exp>/<output_name>.",
     )
+    parser.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     parser.add_argument("--sim_dataset_file", required=True)
     parser.add_argument("--sim_state_type", default="qpos", choices=["qpos", "eepos", "mixpos"])
     parser.add_argument("--human_dataset_file", required=True)

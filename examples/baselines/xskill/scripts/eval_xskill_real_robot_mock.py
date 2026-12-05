@@ -36,12 +36,12 @@ from omegaconf import OmegaConf
 import torchvision.transforms as Tr
 from torchvision import transforms
 
+from examples.baselines.lerobot_dataset.normalizer import checkpoint_normalization_stats
 from examples.baselines.lerobot_dataset.lerobot_paired_dataset import InputMode
 from examples.baselines.lerobot_dataset.evaluate_processor import (
     HumanVideoSimEvaluateProcessor,
     HumanVideoSimEvaluateProcessorConfig,
 )
-from examples.baselines.lerobot_dataset.normalizer import ActionNormalizer
 from examples.baselines.lerobot_dataset.trajectory_metrics import (
     TrajectoryMetrics,
     GTTrajectoryProvider,
@@ -602,42 +602,6 @@ def evaluate_with_task_encoder(
 # Real-robot mock evaluation for XSkill
 # =============================================================================
 
-def _state_action_keys(state_type: str):
-    if state_type == "eepos":
-        return "observation.eepos_gripper_states", "action.eepos_gripper_actions"
-    if state_type == "qpos":
-        return "observation.qpos_gripper_states", "action.qpos_gripper_actions"
-    if state_type == "mixpos":
-        return "observation.eepos_gripper_states", "action.qpos_gripper_actions"
-    raise ValueError(f"Unknown state_type: {state_type}")
-
-
-def build_robot_normalizer(args) -> ActionNormalizer:
-    """Build real-robot dataset normalizer for mock evaluation."""
-    from examples.baselines.lerobot_dataset.lerobot_dataset import LeRobotDatasetMetadata
-
-    state_key, action_key = _state_action_keys(args.state_type)
-    normalizer = ActionNormalizer()
-
-    with open(args.robot_config, "r") as f:
-        dataset_configs = json.load(f)
-
-    for idx, ds_cfg in enumerate(dataset_configs):
-        repo_id = ds_cfg["repo_id"]
-        ds_root = os.path.join(args.robot_root, ds_cfg["root"])
-        meta = LeRobotDatasetMetadata(repo_id=repo_id, root=ds_root)
-        normalizer.add_dataset_stats(
-            dataset_idx=idx,
-            repo_id=repo_id,
-            stats=meta.stats,
-            state_key=state_key,
-            action_key=action_key,
-            single_arm=args.single_arm,
-        )
-
-    return normalizer
-
-
 def _extract_dataset_idx(item: Dict[str, Any]) -> int:
     value = item.get("dataset_idx", 0)
     if isinstance(value, torch.Tensor):
@@ -853,7 +817,6 @@ def run_xskill_robot_mock(agent, model_config, evaluate_processor, args, device:
         raise ValueError("--mock-repo-id is required for --mock-source robot")
 
     debug_dir = Path(args.mock_debug_dir)
-    robot_normalizer = build_robot_normalizer(args)
 
     print(f"\n{'=' * 70}")
     print(f"  XSkill ROBOT MOCK")
@@ -880,6 +843,10 @@ def run_xskill_robot_mock(agent, model_config, evaluate_processor, args, device:
             enable_augmentation=False,
         )
     )
+
+    robot_normalizer = robot_ds.normalizer
+    if model_config["normalization_stats"] is not None:
+        robot_normalizer.set_shared_stats(model_config["normalization_stats"])
 
     episode_indices: List[int] = []
     for i in range(len(robot_ds)):
@@ -993,6 +960,7 @@ def parse_args():
                         choices=["video_only", "language_only", "video_and_language"])
 
     # Data configs
+    parser.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     parser.add_argument("--sim-config", type=str,
                         default="examples/baselines/lerobot_dataset/config/sim_config.json")
     parser.add_argument("--human-config", type=str,
@@ -1283,6 +1251,7 @@ def load_agent_from_checkpoint(checkpoint_path: str, hydra_config_path: str, arg
         "single_arm": bool(cfg_dict.get("single_arm", args.single_arm)),
         "vocab_size": args.vocab_size,
         "max_text_len": args.max_text_len,
+        "normalization_stats": checkpoint_normalization_stats(ckpt, args.normalization_mode),
     }
 
     print(f"  Loaded XSkill agent (use_proto={use_proto}, "
@@ -1498,6 +1467,7 @@ def main():
         sim_root=args.sim_root,
         sim_split="train",
         sim_dataset_file=args.sim_config,
+        normalization_stats=model_config["normalization_stats"],
         sim_task_description_file=args.sim_task_desc,
         sim_state_type=model_config.get("state_type", args.state_type),
         sim_single_arm=model_config.get("single_arm", args.single_arm),

@@ -5,6 +5,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 HUMAN_ROOT="${HUMAN_ROOT:?Set HUMAN_ROOT (e.g. demos/demo_data)}"
 SIM_ROOT="${SIM_ROOT:?Set SIM_ROOT (e.g. demos/imitator_data)}"
 mkdir -p examples/baselines/uniskill/logs
@@ -38,6 +40,7 @@ for spec in "${JOBS[@]}"; do
   dtw_args=()
   [[ "${COMPUTE_DTW,,}" =~ ^(1|true|yes|on)$ ]] && dtw_args=(--compute-dtw) || dtw_args=(--no-compute-dtw)
   python3 -u "$PARALLEL_SCHEDULER" \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --eval-script "$EVAL_SCRIPT" \
     --eval-config "$eval_config" \
     --checkpoint "$checkpoint" \

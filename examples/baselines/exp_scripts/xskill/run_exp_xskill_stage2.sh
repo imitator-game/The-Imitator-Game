@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 mkdir -p examples/baselines/xskill/logs
 RUN_ONLY="${RUN_ONLY:-15 30 45}"
 
@@ -23,6 +25,7 @@ run_task() {
   local gpu="$1" tag="$2" pretrain_path="$3"
   CUDA_VISIBLE_DEVICES="$gpu" HYDRA_FULL_ERROR=1 \
     python examples/baselines/xskill/scripts/stage2_skill_transfer.py \
+    "normalization_mode=$NORMALIZATION_MODE" \
     "base_dev_dir=examples/baselines/xskill/logs/stage2_${tag}_sim" \
     "pretrain_path=${pretrain_path}" \
     "pretrain_ckpt=04" \

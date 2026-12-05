@@ -31,6 +31,10 @@ from examples.baselines.vqbet.vqbet.gpt import GPT, GPTConfig
 from examples.baselines.vqbet.vqbet.utils import MLP
 from examples.baselines.vqbet.vqbet.vqvae import VqVae
 
+from examples.baselines.lerobot_dataset.normalizer import (
+    NormalizationMode,
+    configure_training_normalization,
+)
 from examples.baselines.lerobot_dataset.lerobot_paired_dataset import (
     HumanSimPairedDataset,
     PairedDatasetConfig,
@@ -219,6 +223,7 @@ class TrainingArgs:
 
     # Checkpointing
     resume_from: Optional[str] = None
+    normalization_mode: NormalizationMode = "auto"
     resume_epoch: Optional[int] = None
     """Override start epoch when resuming (checkpoint value used by default)."""
     resume_iteration: Optional[int] = None
@@ -869,6 +874,7 @@ def save_checkpoint(path, iteration, agent, optimizers, best_metrics,
         "iteration":               iteration,
         "agent_state_dict":        agent.state_dict(),
         "vqvae_state_dict":        agent.vqvae.state_dict(),
+        "normalization_stats": getattr(agent, "normalization_stats", None),
         "optimizer1_state_dict":   optimizers["optimizer1"].state_dict(),
         "optimizer2_state_dict":   optimizers["optimizer2"].state_dict(),
         "best_eval_metrics":       dict(best_metrics),
@@ -1022,6 +1028,18 @@ def train():
     else:
         dataset = HumanSimPairedDataset(_vqbet_ds_config)
 
+    checkpoint = None
+    resume_path = args.resume_from if args.resume_from and os.path.isfile(args.resume_from) else None
+    source = resume_path or args.vqvae_ckpt
+    if source:
+        payload = torch.load(source, map_location="cpu", weights_only=False)
+        checkpoint = {"normalization_stats": payload.get("normalization_stats")}
+        del payload
+    trajectory_dataset = dataset.robot_dataset if args.data_source == "robot" else dataset.sim_dataset
+    normalization_stats = configure_training_normalization(
+        trajectory_dataset, checkpoint, mode=args.normalization_mode
+    )
+
     # pin_memory=True: enables non-blocking CPU->GPU transfers.
     # forkserver: avoids torchcodec fork-safety issues with multiple workers.
     # prefetch_factor only when num_workers>0: removes a spurious warning.
@@ -1058,6 +1076,7 @@ def train():
                 sim_task_description_file=args.sim_task_description_file,
                 sim_state_type=args.state_type, sim_single_arm=args.single_arm,
                 normalization_method="bounds_q99",
+                normalization_stats=normalization_stats,
                 task_mapping_file=args.task_mapping_file,
             )
         )
@@ -1068,6 +1087,7 @@ def train():
     # ── Agent ─────────────────────────────────────────────────────────────────
     print("\n🤖 Creating VQ-BeT agent...")
     agent = VQBeTAgent(args, device)
+    agent.normalization_stats = normalization_stats
 
     if getattr(agent, "_te_needs_cache_setup", False):
         # Frozen backbone — build raw-feature cache

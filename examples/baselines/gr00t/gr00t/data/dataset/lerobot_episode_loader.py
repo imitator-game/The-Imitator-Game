@@ -110,6 +110,7 @@ class LeRobotEpisodeLoader:
         video_backend: str = "torchcodec",
         video_backend_kwargs: dict[str, Any] | None = None,
         episode_indices: list[int] | None = None,
+        stats_override: dict | None = None,
     ) -> None:
         """
         Initialize LeRobot episode loader with dataset path and modality configurations.
@@ -133,7 +134,7 @@ class LeRobotEpisodeLoader:
             raise FileNotFoundError(f"Dataset path does not exist: {self.dataset_path}")
 
         # Load metadata files and parse dataset structure
-        self._load_metadata()
+        self._load_metadata(stats_override)
         self._filter_episode_metadata()
         self._load_language_metadata()
 
@@ -212,7 +213,7 @@ class LeRobotEpisodeLoader:
             if isinstance(descs, list):
                 self.sim_desc_map[str(task_id)] = [str(desc) for desc in descs if str(desc)]
 
-    def _load_metadata(self) -> None:
+    def _load_metadata(self, stats_override: dict | None = None) -> None:
         """
         Load all metadata files including dataset statistics.
 
@@ -243,17 +244,20 @@ class LeRobotEpisodeLoader:
             self._load_metadata_v2(meta_dir)
 
         # Load dataset statistics for normalization
-        stats_path = meta_dir / LEROBOT_STATS_FILE_NAME
-        assert stats_path.exists(), (
-            f"{stats_path} does not exist for {self.dataset_path}, please use gr00t/data/stats.py to generate it"
-        )
-        with open(stats_path, "r") as f:
-            self.stats = json.load(f)
+        if stats_override is not None:
+            self.stats = stats_override
+        else:
+            stats_path = meta_dir / LEROBOT_STATS_FILE_NAME
+            assert stats_path.exists(), (
+                f"{stats_path} does not exist for {self.dataset_path}, please use gr00t/data/stats.py to generate it"
+            )
+            with open(stats_path, "r") as f:
+                self.stats = json.load(f)
 
-        relative_stats_path = meta_dir / LEROBOT_RELATIVE_STATS_FILE_NAME
-        if relative_stats_path.exists():
-            with open(relative_stats_path, "r") as f:
-                self.stats["relative_action"] = json.load(f)
+            relative_stats_path = meta_dir / LEROBOT_RELATIVE_STATS_FILE_NAME
+            if relative_stats_path.exists():
+                with open(relative_stats_path, "r") as f:
+                    self.stats["relative_action"] = json.load(f)
 
         # Extract key configuration parameters
         self.feature_config = self.info_meta.get("features", {})

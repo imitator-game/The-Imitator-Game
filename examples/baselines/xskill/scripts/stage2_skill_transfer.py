@@ -3,6 +3,7 @@ import pickle
 import hydra
 import numpy as np
 import torch
+from examples.baselines.lerobot_dataset.normalizer import configure_training_normalization
 import torch.nn as nn
 import wandb
 from diffusers.optimization import get_scheduler
@@ -286,6 +287,7 @@ def _save_training_checkpoint(
     batch_idx: int,
     global_step: int,
     cfg: DictConfig,
+    normalization_stats=None,
 ):
     ckpt = {
         "type": "stage2_training_checkpoint",
@@ -296,6 +298,7 @@ def _save_training_checkpoint(
         "epoch_idx": int(epoch_idx),
         "batch_idx": int(batch_idx),
         "global_step": int(global_step),
+        "normalization_stats": normalization_stats,
         "cfg": OmegaConf.to_container(cfg, resolve=True),
         "rng_state": torch.get_rng_state(),
         "cuda_rng_state_all": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
@@ -497,6 +500,17 @@ def train_xskill_bc(cfg: DictConfig):
         paired_dataset = HumanSimPairedDataset(paired_cfg)
     else:
         paired_dataset = HumanRobotPairedDataset(paired_cfg)
+
+    source_checkpoint = cfg.get("resume_ckpt_path") or cfg.get("finetune_ckpt_path")
+    normalization_checkpoint = None
+    if source_checkpoint and os.path.isfile(source_checkpoint):
+        source = torch.load(source_checkpoint, map_location="cpu", weights_only=False)
+        normalization_checkpoint = {"normalization_stats": source.get("normalization_stats")}
+        del source
+    trajectory_dataset, _ = _get_traj_dataset_from_paired(paired_dataset)
+    normalization_stats = configure_training_normalization(
+        trajectory_dataset, normalization_checkpoint, mode=cfg.get("normalization_mode", "auto")
+    )
 
     print(
         f"[stage2] Paired dataset ready: source={paired_source}, "
@@ -885,6 +899,7 @@ def train_xskill_bc(cfg: DictConfig):
                     batch_idx=batch_idx,
                     global_step=global_step,
                     cfg=cfg,
+                    normalization_stats=normalization_stats,
                 )
 
             # logging
@@ -923,6 +938,7 @@ def train_xskill_bc(cfg: DictConfig):
                 batch_idx=-1,
                 global_step=global_step,
                 cfg=cfg,
+                normalization_stats=normalization_stats,
             )
 
             # ===== Also update last.pt at epoch end =====
@@ -936,13 +952,16 @@ def train_xskill_bc(cfg: DictConfig):
                 batch_idx=-1,
                 global_step=global_step,
                 cfg=cfg,
+                normalization_stats=normalization_stats,
             )
 
             # ===== Save EMA-only checkpoint every epoch for eval/inference =====
             ema_epoch_path = os.path.join(save_dir, f"ema_epoch_{epoch_idx:04d}.pt")
             ema_nets = copy.deepcopy(nets)
             ema.copy_to(ema_nets.parameters())
-            _atomic_torch_save(ema_nets.state_dict(), ema_epoch_path)
+            _atomic_torch_save({
+                "nets": ema_nets.state_dict(), "normalization_stats": normalization_stats
+            }, ema_epoch_path)
             print(f"[stage2] Saved EMA epoch checkpoint: {ema_epoch_path}", flush=True)
             
         # Evaluation
@@ -997,7 +1016,7 @@ def train_xskill_bc(cfg: DictConfig):
     final_ema_nets = copy.deepcopy(nets)
     ema.copy_to(final_ema_nets.parameters())
     torch.save(
-        final_ema_nets.state_dict(),
+        {"nets": final_ema_nets.state_dict(), "normalization_stats": normalization_stats},
         os.path.join(save_dir, "final_ckpt.pt"),
     )
     

@@ -5,6 +5,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 GPU_15="${GPU_15:-0}"
 GPU_30="${GPU_30:-1}"
 GPU_45="${GPU_45:-2}"
@@ -21,6 +23,7 @@ mkdir -p "$PREDECODE_CACHE_DIR"
 run_task() {
   local gpu="$1" tag="$2" idm_ckpt="$3" human_cfg="$4" sim_cfg="$5"
   CUDA_VISIBLE_DEVICES="$gpu" python examples/baselines/uniskill/diffusion/train_cond_dp.py \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --idm_ckpt_path "$idm_ckpt" \
     --human_root "$HUMAN_ROOT" \
     --sim_root "$SIM_ROOT" \

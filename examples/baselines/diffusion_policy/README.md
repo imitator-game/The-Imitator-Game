@@ -53,6 +53,29 @@ python -m examples.baselines.diffusion_policy.train_dp_imitator \
 
 Checkpoints are written to `runs/<run_name>/checkpoints/`, including `final_model.pt`.
 
+## Normalization modes
+
+Multi-task training, direct evaluation, and parallel evaluation accept
+`--normalization-mode {auto,shared,per_task}`. The experiment launchers accept
+the same values through `NORMALIZATION_MODE`.
+
+- `auto` starts new training runs with shared stats. When resuming or evaluating,
+  it selects the checkpoint's mode. Older checkpoints use `per_task`.
+- `shared` fits bounds on the selected training episodes. Seen and unseen
+  rollouts use the bounds saved in the checkpoint.
+- `per_task` uses the original task-specific bounds. Evaluation reads the
+  task stats from `--sim-config`, including unseen task stats when available.
+  Use `--train-sim-config` to supply a different manifest for those bounds.
+
+An explicit mode must match the checkpoint for evaluation and resume. Use a
+separate output directory for each evaluation to keep the result cache scoped
+to that run.
+
+`--sim-config` also supplies reference trajectories for DTW.
+Use `--no-compute-dtw` to run rollout evaluation without reference robot trajectories.
+Video-conditioned evaluation still requires a matching human demonstration in the
+evaluation manifest and task mapping.
+
 ## Reference evaluation command
 
 ```bash

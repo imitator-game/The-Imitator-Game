@@ -394,6 +394,8 @@ class ParallelRDTEvalScheduler:
             cmd += ["--compute_dtw", "--dtw_band_ratio", str(self.args.dtw_band_ratio)]
         if self.args.eval_extra_args:
             cmd.extend(_sanitize_eval_extra_args(self.args.eval_extra_args))
+        if self.args.normalization_mode != "auto":
+            cmd.extend(["--normalization-mode", self.args.normalization_mode])
         return cmd, task_dir
 
     def _run_task(self, task: TaskSpec, gpu_id: int, worker_name: str) -> None:
@@ -554,6 +556,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lerobot_sim_root", required=True)
     parser.add_argument("--lerobot_human_dataset_file", required=True)
     parser.add_argument("--lerobot_sim_dataset_file", required=True)
+    parser.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     parser.add_argument("--lerobot_task_mapping_file", required=True)
     parser.add_argument("--lerobot_human_task_description_file", required=True)
     parser.add_argument("--lerobot_sim_task_description_file", required=True)

@@ -36,6 +36,10 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 import tyro
 
+from examples.baselines.lerobot_dataset.normalizer import (
+    NormalizationMode,
+    configure_training_normalization,
+)
 from examples.baselines.lerobot_dataset.lerobot_dataloader import (
     LeRobotDataConfig,
     build_lerobot_dataset,
@@ -56,6 +60,7 @@ from examples.baselines.act.act.detr.detr_vae import (
 @dataclass
 class TrainingArgs:
     """Training configuration for single-task ACT."""
+    normalization_mode: NormalizationMode = "auto"
 
     # ── Experiment ────────────────────────────────────────────────────────────
     exp_name:           Optional[str] = None
@@ -301,6 +306,7 @@ def build_dataloader(args: TrainingArgs):
         enable_augmentation=True,
     )
     dataset = build_lerobot_dataset(cfg)
+    normalization_stats = configure_training_normalization(dataset, mode=args.normalization_mode)
     print(f"  Dataset size: {len(dataset)} samples")
     loader = DataLoader(
         dataset,
@@ -310,7 +316,7 @@ def build_dataloader(args: TrainingArgs):
         pin_memory=True,
         drop_last=True,
     )
-    return loader, dataset
+    return loader, dataset, normalization_stats
 
 
 # =============================================================================
@@ -334,7 +340,7 @@ def train(args: TrainingArgs):
                    name=run_name, config=vars(args), sync_tensorboard=True)
 
     print("\n📂 Loading dataset...")
-    dataloader, dataset = build_dataloader(args)
+    dataloader, dataset, normalization_stats = build_dataloader(args)
 
     print("\n🤖 Building agent...")
     agent = ACTSingleTaskAgent(args, device)
@@ -397,6 +403,7 @@ def train(args: TrainingArgs):
                 "agent_state_dict": agent.state_dict(),
                 "optimizer":        optimizer.state_dict(),
                 "args":             vars(args),
+                "normalization_stats": normalization_stats,
                 "dataset_stats":    [
                     {
                         "dataset_idx": idx,

@@ -219,6 +219,8 @@ class ParallelEvalXSkillScheduler:
             cmd.append("--temporal-agg")
 
         cmd.append("--compute-dtw" if a.compute_dtw else "--no-compute-dtw")
+        if a.normalization_mode != "auto":
+            cmd.extend(["--normalization-mode", a.normalization_mode])
         return cmd
 
     def _stream_output(self, worker: WorkerTask):
@@ -441,6 +443,7 @@ def parse_args():
 
     eval_args = parser.add_argument_group("Forwarded to XSkill eval")
     eval_args.add_argument("--eval-config", type=str, required=True)
+    eval_args.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     eval_args.add_argument("--checkpoint", type=str, required=True)
     eval_args.add_argument("--hydra-config", type=str, required=True)
     eval_args.add_argument("--output-dir", type=str, required=True)

@@ -7,7 +7,7 @@ from gr00t.data.dataset.sharded_mixture_dataset import ShardedMixtureDataset
 from gr00t.data.dataset.sharded_single_step_dataset import ShardedSingleStepDataset
 from gr00t.data.embodiment_tags import EmbodimentTag
 from gr00t.data.interfaces import BaseProcessor
-from gr00t.data.stats import generate_rel_stats, generate_stats
+from gr00t.data.stats import fit_episode_stats, generate_rel_stats, generate_stats
 from gr00t.experiment.dist_utils import barrier
 
 
@@ -45,6 +45,7 @@ class DatasetFactory:
 
         all_datasets = []
         all_weights = []
+        fitted_selected_episodes = False
         for dataset_spec in tqdm(
             self.config.data.datasets,
             total=len(self.config.data.datasets),
@@ -56,7 +57,14 @@ class DatasetFactory:
                 embodiment_tag = dataset_spec.embodiment_tag
                 assert embodiment_tag is not None, "Embodiment tag is required"
                 assert self.config.data.mode == "single_turn", "Only single turn mode is supported"
-                if torch.distributed.is_initialized():
+                stats_override = None
+                if episode_indices is not None and self.config.data.fit_stats_on_selected_episodes:
+                    stats_override = fit_episode_stats(
+                        dataset_path, episode_indices, EmbodimentTag(embodiment_tag),
+                        dataset_spec.lerobot_version,
+                    )
+                    fitted_selected_episodes = True
+                elif torch.distributed.is_initialized():
                     if torch.distributed.get_rank() == 0:
                         generate_stats(dataset_path)
                         generate_rel_stats(
@@ -85,6 +93,7 @@ class DatasetFactory:
                     shard_size=self.config.data.shard_size,
                     episode_sampling_rate=self.config.data.episode_sampling_rate,
                     episode_indices=episode_indices,
+                    stats_override=stats_override,
                     seed=self.config.data.seed,
                     allow_padding=self.config.data.allow_padding,
                 )
@@ -104,7 +113,10 @@ class DatasetFactory:
                 seed=self.config.data.seed,
                 training=True,
                 num_shards_per_epoch=self.config.data.num_shards_per_epoch,
-                override_pretraining_statistics=self.config.data.override_pretraining_statistics,
+                override_pretraining_statistics=(
+                    self.config.data.override_pretraining_statistics
+                    or (fitted_selected_episodes and not self.config.training.resume_from_checkpoint)
+                ),
             ),
             None,
         )

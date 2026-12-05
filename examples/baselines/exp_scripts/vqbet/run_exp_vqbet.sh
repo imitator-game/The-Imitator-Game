@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 GPU_45="${GPU_45:-0}"
 GPU_30="${GPU_30:-1}"
 GPU_15="${GPU_15:-2}"
@@ -12,6 +14,7 @@ VQVAE_GLOBAL_CKPT="${VQVAE_GLOBAL_CKPT:-}"
 run_vqvae() {
   local gpu="$1" tag="$2" human_dataset_file="$3" save_path="$4"
   CUDA_VISIBLE_DEVICES="$gpu" python -m examples.baselines.vqbet.pretrain_vqvae_imitator \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --human_root demos/demo_data \
     --sim_root demos/imitator_data \
     --human_dataset_file "$human_dataset_file" \
@@ -40,6 +43,7 @@ run_vqvae() {
 run_vqbet() {
   local gpu="$1" tag="$2" human_dataset_file="$3" vqvae_ckpt="$4"
   CUDA_VISIBLE_DEVICES="$gpu" python -m examples.baselines.vqbet.train_vqbet_imitator \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --human_root demos/demo_data \
     --sim_root demos/imitator_data \
     --human_dataset_file "$human_dataset_file" \

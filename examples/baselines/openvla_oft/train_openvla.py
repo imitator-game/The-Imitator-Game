@@ -89,6 +89,11 @@ from examples.baselines.openvla_oft.eval_openvla import (
     _build_evaluate_processor,  # unified interface (required)
     _parse_sim_task_ids,
 )
+from examples.baselines.lerobot_dataset.normalizer import (
+    configure_training_normalization,
+    load_normalization_metadata,
+    save_normalization_metadata,
+)
 from examples.baselines.openvla_oft.normalizer import ActionNormalizer
 
 
@@ -1075,6 +1080,14 @@ class OpenVLATrainer:
                 image_size=tuple(args.image_size),
                 vla_cache_dir=getattr(args, "vla_cache_dir", None),
             )
+            source = args.resume_from or args.vla_cache_dir
+            checkpoint = load_normalization_metadata(source) if source else None
+            if args.resume_from and args.vla_cache_dir:
+                if checkpoint != load_normalization_metadata(args.vla_cache_dir):
+                    raise ValueError("OpenVLA checkpoint and feature cache use different normalization stats.")
+            self.normalization_stats = configure_training_normalization(
+                self.train_dataset.paired_dataset.sim_dataset, checkpoint, mode=args.normalization_mode
+            )
         else:
             env_kwargs = dict(
                 control_mode=args.control_mode,
@@ -1298,7 +1311,7 @@ class OpenVLATrainer:
             # Build evaluation helpers once and reuse them across all eval calls.
             # Recreating these on every eval reloads the full human dataset and
             # causes long stalls before rollout even begins.
-            self.evaluate_processor = _build_evaluate_processor(args)
+            self.evaluate_processor = _build_evaluate_processor(args, self.normalization_stats)
             self.eval_sim_task_ids = _parse_sim_task_ids(
                 args.eval_sim_task_ids,
                 args.num_eval_envs,
@@ -1938,7 +1951,7 @@ class OpenVLATrainer:
         sim_task_ids = self.eval_sim_task_ids
         if evaluate_processor is None or sim_task_ids is None:
             print("[Trainer] Evaluation helpers missing; rebuilding them lazily.")
-            evaluate_processor = _build_evaluate_processor(self.args)
+            evaluate_processor = _build_evaluate_processor(self.args, self.normalization_stats)
             sim_task_ids = _parse_sim_task_ids(
                 self.args.eval_sim_task_ids,
                 self.args.num_eval_envs,
@@ -1991,6 +2004,9 @@ class OpenVLATrainer:
 
         checkpoint_dir = os.path.join(self.args.output_dir, name)
         os.makedirs(checkpoint_dir, exist_ok=True)
+
+        if self.args.use_lerobot:
+            save_normalization_metadata(checkpoint_dir, self.normalization_stats)
 
         print(f"[Trainer] Saving checkpoint to {checkpoint_dir}")
 
@@ -2058,6 +2074,8 @@ def parse_args():
     # ============ Simplified: remove lang_descriptions_path and video_path ============
     parser.add_argument("--output_dir", default="./runs/openvla")
     parser.add_argument("--resume_from", default=None)
+    parser.add_argument("--normalization-mode", "--normalization_mode",
+                        choices=("auto", "shared", "per_task"), default="auto")
 
     # ============ New: default language ============
     parser.add_argument("--default_language", type=str, default="pick red cube and place on plate.",

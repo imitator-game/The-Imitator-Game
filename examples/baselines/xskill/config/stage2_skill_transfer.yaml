@@ -66,6 +66,7 @@ prototype_snap: True
 snap_frames: 30
 
 resume_ckpt_path: null
+normalization_mode: auto
 
 finetune_ckpt_path: null
 finetune_strict: True

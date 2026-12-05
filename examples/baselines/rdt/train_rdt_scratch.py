@@ -23,6 +23,10 @@ from torch.utils.data import Dataset, DataLoader, BatchSampler, RandomSampler
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 import tyro
+from examples.baselines.lerobot_dataset.normalizer import (
+    NormalizationMode,
+    configure_training_normalization,
+)
 
 from diffusers.schedulers.scheduling_ddpm import DDPMScheduler
 from diffusers.optimization import get_scheduler
@@ -271,6 +275,7 @@ class Args:
 
     # Checkpoint
     resume_from: Optional[str] = None
+    normalization_mode: NormalizationMode = "auto"
 
     # Language handling
     use_dummy_language: bool = False
@@ -1099,6 +1104,7 @@ def save_checkpoint(run_name, tag, agent, optimizer, lr_scheduler, iteration, be
         "iteration": iteration,
         "best_metrics": dict(best_metrics),
         "args": vars(args) if args is not None else None,
+        "normalization_stats": getattr(agent, "normalization_stats", None),
     }, f"runs/{run_name}/checkpoints/{tag}.pt")
 
 
@@ -1293,6 +1299,14 @@ if __name__ == "__main__":
         lerobot_sim_dataset = (
             lerobot_dataset.sim_dataset if args.lerobot_use_paired_dataset else lerobot_dataset
         )
+        normalization_checkpoint = None
+        if args.resume_from and os.path.isfile(args.resume_from):
+            payload = torch.load(args.resume_from, map_location="cpu", weights_only=False)
+            normalization_checkpoint = {"normalization_stats": payload.get("normalization_stats")}
+            del payload
+        normalization_stats = configure_training_normalization(
+            lerobot_sim_dataset, normalization_checkpoint, mode=args.normalization_mode
+        )
         if args.lerobot_eval_online and args.lerobot_use_eval_processor:
             from examples.baselines.lerobot_dataset.evaluate_processor import (
                 HumanVideoSimEvaluateProcessor,
@@ -1314,6 +1328,7 @@ if __name__ == "__main__":
                     sim_dataset_file=args.lerobot_sim_dataset_file,
                     sim_task_description_file=args.lerobot_sim_task_description_file,
                     sim_state_type=args.lerobot_state_type,
+                    normalization_stats=normalization_stats,
                     sim_single_arm=False,
                     normalization_method=lerobot_sim_dataset.config.normalization_method,
                     task_mapping_file=args.lerobot_task_mapping_file,
@@ -1668,6 +1683,9 @@ if __name__ == "__main__":
     # Resume if needed
     start_iter = 0
     best_metrics = defaultdict(float)
+
+    if args.use_lerobot:
+        agent.normalization_stats = normalization_stats
 
     if args.resume_from and os.path.exists(args.resume_from):
         start_iter, best_metrics = load_checkpoint(

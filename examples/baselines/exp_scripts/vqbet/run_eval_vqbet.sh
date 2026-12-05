@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 GPU_45="${GPU_45:-0}"
 GPU_30="${GPU_30:-1}"
 GPU_15="${GPU_15:-2}"
@@ -21,6 +23,7 @@ run_vqbet_eval() {
   local gpu="$1" tag="$2" run_dir="$3" out_dir="$4"
   local ckpt="$run_dir/checkpoints/final_model.pt"
   CUDA_VISIBLE_DEVICES="$gpu" python -m examples.baselines.vqbet.parallel_eval_vqbet \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --eval-config "$EVAL_CONFIG" \
     --checkpoint "$ckpt" \
     --output-dir "$out_dir" \

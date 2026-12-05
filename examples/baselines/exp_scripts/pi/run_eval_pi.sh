@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 GPU_45="${GPU_45:-0}"
 GPU_30="${GPU_30:-1}"
 GPU_15="${GPU_15:-2}"
@@ -76,6 +78,7 @@ run_pi_eval() {
   [[ "${COMPUTE_DTW,,}" =~ ^(1|true|yes|on)$ ]] && dtw_args=(--compute_dtw --dtw_band_ratio "$DTW_BAND_RATIO")
 
   CUDA_VISIBLE_DEVICES="$gpu" python -m examples.baselines.pi.parallel_eval_pi_lerobot_jax \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --checkpoint_path "$run_dir" \
     --checkpoint_step "$checkpoint_step" \
     --result_root "$out_dir" \

@@ -10,6 +10,7 @@ GPU_30="${GPU_30:-1}"
 GPU_15="${GPU_15:-2}"
 EVAL_TAGS=(${EVAL_TAGS:-45 30 15})
 BACKBONE="${BACKBONE:-dinov2_vitl14}"
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
 EVAL_CONFIG="${EVAL_CONFIG:-examples/baselines/lerobot_dataset/eval/exp_list/seen_plus_unseen_10tasks_env_list.txt}"
 HUMAN_CONFIG="examples/baselines/lerobot_dataset/config/exp_configs/human_eval_config_seen_plus_unseen_10tasks.json"
 SIM_CONFIG="${SIM_CONFIG:-examples/baselines/lerobot_dataset/config/exp_configs/sim_eval_config_seen_plus_unseen_10tasks.json}"
@@ -50,6 +51,7 @@ run_dp_eval() {
     --sim-root demos/imitator_data \
     --human-config "$HUMAN_CONFIG" \
     --sim-config "$SIM_CONFIG" \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --task-mapping examples/baselines/lerobot_dataset/task_mapping.json \
     --human-task-desc examples/baselines/lerobot_dataset/task_desc/human_desc.json \
     --sim-task-desc examples/baselines/lerobot_dataset/task_desc/sim_desc.json \

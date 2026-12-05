@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 GPU_45="${GPU_45:-0}"
 GPU_30="${GPU_30:-1}"
 GPU_15="${GPU_15:-2}"
@@ -45,6 +47,7 @@ run_openvla_eval() {
   local video_args=()
   [[ "${CAPTURE_VIDEO,,}" =~ ^(1|true|yes|on)$ ]] && video_args=(--capture_video)
   CUDA_VISIBLE_DEVICES="$gpu" python -m examples.baselines.openvla_oft.eval_openvla_batch \
+    --normalization-mode "$NORMALIZATION_MODE" \
     --eval-config "$EVAL_CONFIG" \
     --output-dir "$out_dir" \
     --checkpoint_dir "$checkpoint_dir" \

@@ -53,7 +53,12 @@ except ImportError:
 
 from examples.baselines.vqbet.vqbet.vqvae import VqVae
 from examples.baselines.lerobot_dataset.lerobot_dataset import LeRobotDataset
-from examples.baselines.lerobot_dataset.normalizer import ActionNormalizer
+from examples.baselines.lerobot_dataset.normalizer import (
+    ActionNormalizer,
+    NormalizationMode,
+    compute_training_stats,
+    resolve_normalization_mode,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -146,12 +151,20 @@ class ActionOnlyDataset(Dataset):
         video_backend: str = "torchcodec",
         tolerance_s: float = 0.04,
         norm_method: str = "bounds_q99",
+        normalization_mode: NormalizationMode = "auto",
         # Real-robot mode: when set, overrides sim_root / sim_dataset_file
         data_source: str = "sim",
         robot_root: Optional[str] = None,
         robot_dataset_file: Optional[str] = None,
     ):
         self.horizon = horizon
+        if normalization_mode == "auto" and norm_method != "bounds_q99":
+            normalization_mode = "per_task"
+        shared = normalize and resolve_normalization_mode(normalization_mode) == "shared"
+        if shared and norm_method != "bounds_q99":
+            raise ValueError("Shared VQ-VAE checkpoints use bounds_q99 to match policy training.")
+        self.normalization_stats = None
+        stats_datasets = []
 
         # Resolve action key (same mapping for sim and robot)
         if state_type == "eepos":
@@ -197,6 +210,8 @@ class ActionOnlyDataset(Dataset):
                 episodes=sub_episodes,
             )
 
+            if shared:
+                stats_datasets.append(sub_ds)
             hf = sub_ds.hf_dataset
 
             # -----------------------------------------------------------------
@@ -218,7 +233,7 @@ class ActionOnlyDataset(Dataset):
             N, D = actions_np.shape
 
             # single_arm slice (take first half of action dims)
-            if single_arm:
+            if single_arm and not shared:
                 D = D // 2
                 actions_np = actions_np[:, :D]
 
@@ -254,7 +269,7 @@ class ActionOnlyDataset(Dataset):
             # -----------------------------------------------------------------
             # Vectorised normalisation
             # -----------------------------------------------------------------
-            if normalizer is not None:
+            if normalizer is not None and not shared:
                 normalizer.add_dataset_stats(
                     dataset_idx=ds_idx,
                     repo_id=repo_id,
@@ -289,6 +304,19 @@ class ActionOnlyDataset(Dataset):
         # -----------------------------------------------------------------
         # Concatenate everything into two big contiguous tensors
         # -----------------------------------------------------------------
+        if shared:
+            state_repr = "eepos" if state_type in ("eepos", "mixpos") else "qpos"
+            state_key = f"observation.{state_repr}_gripper_states"
+            self.normalization_stats = compute_training_stats(stats_datasets, (state_key, action_key))
+            normalizer.add_dataset_stats(
+                0, "training", self.normalization_stats, state_key, action_key, single_arm
+            )
+            for i, chunk in enumerate(all_chunks):
+                if single_arm:
+                    half = chunk.shape[-1] // 2
+                    chunk = torch.cat([chunk[..., :half-1], chunk[..., -2:-1]], dim=-1)
+                all_chunks[i] = normalizer.normalize_action(chunk, 0)
+
         self._actions  = torch.cat(all_chunks,  dim=0)   # [Total, horizon, D]
         self._ds_ids   = torch.cat(ds_ids_list, dim=0)   # [Total]
         self.action_dim = self._actions.shape[-1]
@@ -332,6 +360,7 @@ class PretrainArgs:
     fps: int = 30
     normalize: bool = True
     norm_method: str = "bounds_q99"
+    normalization_mode: NormalizationMode = "auto"
 
     # ── Real-robot data source ────────────────────────────────────────────────
     # Set data_source="robot" to pretrain VQ-VAE on real robot action data.
@@ -431,6 +460,7 @@ def main():
         fps=args.fps,
         normalize=args.normalize,
         norm_method=args.norm_method,
+        normalization_mode=args.normalization_mode,
         data_source=args.data_source,
         robot_root=args.robot_root,
         robot_dataset_file=args.robot_dataset_file,
@@ -473,6 +503,12 @@ def main():
     # ── Training loop ─────────────────────────────────────────────────────────
     best_recon  = float("inf")
     global_step = 0
+
+    def save_vqvae(filename):
+        payload = vqvae.get_vqvae_state_dict()
+        if dataset.normalization_stats is not None:
+            payload["normalization_stats"] = dataset.normalization_stats
+        torch.save(payload, save_path / filename)
 
     for epoch in tqdm(range(args.epochs), desc="Epochs"):
         enc_sum = vq_sum = recon_sum = 0.0
@@ -518,14 +554,14 @@ def main():
             )
 
         if epoch % args.save_freq == 0 or epoch == args.epochs - 1:
-            torch.save(vqvae.get_vqvae_state_dict(), save_path / f"vqvae_epoch_{epoch}.pt")
+            save_vqvae(f"vqvae_epoch_{epoch}.pt")
 
         if avg_recon < best_recon:
             best_recon = avg_recon
-            torch.save(vqvae.get_vqvae_state_dict(), save_path / "vqvae_best.pt")
+            save_vqvae("vqvae_best.pt")
             print(f"  ✨ New best recon={avg_recon:.4f}")
 
-    torch.save(vqvae.get_vqvae_state_dict(), save_path / "vqvae_final.pt")
+    save_vqvae("vqvae_final.pt")
     with open(save_path / "config.json", "w") as f:
         json.dump(vars(args), f, indent=2)
     print(f"\n✅ Done! Saved to {save_path}")

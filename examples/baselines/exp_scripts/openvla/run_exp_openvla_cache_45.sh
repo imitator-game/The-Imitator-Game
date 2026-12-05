@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 GPU="${GPU:-0}"
 CACHE_DIR="${CACHE_DIR:-runs/openvla_vl_cache_45}"
 OUTPUT_DIR="${OUTPUT_DIR:-runs/openvla_45_cache}"
@@ -12,6 +14,7 @@ EXP_NAME="${EXP_NAME:-openvla_45_h200_cache}"
 export PYTHONUNBUFFERED=1
 
 CUDA_VISIBLE_DEVICES="$GPU" python -m examples.baselines.openvla_oft.train_openvla \
+  --normalization-mode "$NORMALIZATION_MODE" \
   --use_lerobot \
   --human_root demos/demo_data \
   --sim_root demos/imitator_data \

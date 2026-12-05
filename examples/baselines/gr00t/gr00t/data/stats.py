@@ -34,7 +34,8 @@ LE_ROBOT_REL_STATS_FILENAME = "meta/relative_stats.json"
 
 
 def calculate_dataset_statistics(
-    parquet_paths: list[Path], features: list[str] | None = None
+    parquet_paths: list[Path], features: list[str] | None = None,
+    episode_indices: list[int] | None = None,
 ) -> dict[str, dict[str, float]]:
     """Calculate the dataset statistics of all columns for a list of parquet files.
 
@@ -56,9 +57,12 @@ def calculate_dataset_statistics(
     ):
         # Load the parquet file
         parquet_data = pd.read_parquet(parquet_path)
-        parquet_data = parquet_data
+        if episode_indices is not None:
+            parquet_data = parquet_data[parquet_data['episode_index'].isin(episode_indices)]
         all_low_dim_data_list.append(parquet_data)
     all_low_dim_data = pd.concat(all_low_dim_data_list, axis=0)
+    if all_low_dim_data.empty:
+        raise ValueError('No frames available to fit dataset statistics')
     # Compute dataset statistics
     dataset_statistics = {}
     if features is None:
@@ -125,6 +129,8 @@ class RelativeActionLoader:
         embodiment_tag: EmbodimentTag,
         action_key: str,
         lerobot_version: str = "auto",
+        episode_indices: list[int] | None = None,
+        stats_override: dict | None = None,
     ):
         self.dataset_path = Path(dataset_path)
         self.modality_configs: dict[str, ModalityConfig] = {}
@@ -156,6 +162,8 @@ class RelativeActionLoader:
             dataset_path,
             self.modality_configs,
             lerobot_version=lerobot_version,
+            episode_indices=episode_indices,
+            stats_override=stats_override,
         )
 
     def load_relative_actions(self, trajectory_id: int) -> list[np.ndarray]:
@@ -207,12 +215,16 @@ def calculate_stats_for_key(
     group_key: str,
     max_episodes: int = -1,
     lerobot_version: str = "auto",
+    episode_indices: list[int] | None = None,
+    stats_override: dict | None = None,
 ) -> dict:
     loader = RelativeActionLoader(
         dataset_path,
         embodiment_tag,
         group_key,
         lerobot_version=lerobot_version,
+        episode_indices=episode_indices,
+        stats_override=stats_override,
     )
     trajectories = []
     for episode_id in tqdm(range(len(loader)), desc=f"Loading trajectories for key {group_key}"):
@@ -267,6 +279,28 @@ def generate_rel_stats(
         )
     with open(stats_path, "w") as f:
         json.dump(to_json_serializable(dict(stats)), f, indent=4)
+
+
+def fit_episode_stats(dataset_path, episode_indices, embodiment_tag, lerobot_version):
+    """Fit a manifest's subset without writing over repository metadata."""
+    path = Path(dataset_path)
+    with (path / LE_ROBOT_INFO_FILENAME).open() as stream:
+        features = [key for key, spec in json.load(stream)["features"].items()
+                    if "float" in spec["dtype"]]
+    stats = calculate_dataset_statistics(
+        list(path.glob(LE_ROBOT_DATA_FILENAME)), features, episode_indices
+    )
+    modality = MODALITY_CONFIGS[embodiment_tag.value]["action"]
+    relative_stats = {}
+    for key, config in zip(modality.modality_keys, modality.action_configs or []):
+        if config.rep == ActionRepresentation.RELATIVE:
+            relative_stats[key] = calculate_stats_for_key(
+                path, embodiment_tag, key, lerobot_version=lerobot_version,
+                episode_indices=episode_indices, stats_override=stats,
+            )
+    if relative_stats:
+        stats["relative_action"] = relative_stats
+    return stats
 
 
 def main(dataset_path: Path | str, embodiment_tag: EmbodimentTag):

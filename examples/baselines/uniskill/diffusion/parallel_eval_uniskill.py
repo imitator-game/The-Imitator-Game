@@ -267,6 +267,8 @@ class ParallelEvalUniSkillScheduler:
 
         cmd.append("--compute-dtw" if a.compute_dtw else "--no-compute-dtw")
 
+        if a.normalization_mode != "auto":
+            cmd.extend(["--normalization-mode", a.normalization_mode])
         return cmd
 
     def _stream_output(self, worker: WorkerTask):
@@ -520,6 +522,7 @@ def parse_args():
 
     eval_args.add_argument("--human-root", type=str, default="demos")
     eval_args.add_argument("--sim-root", type=str, default="demos")
+    eval_args.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     eval_args.add_argument("--sim-config", type=str, default="examples/baselines/lerobot_dataset/config/sim_config.json")
     eval_args.add_argument("--human-config", type=str, default="examples/baselines/lerobot_dataset/config/human_config.json")
     eval_args.add_argument("--task-mapping", type=str, default="examples/baselines/lerobot_dataset/task_mapping.json")

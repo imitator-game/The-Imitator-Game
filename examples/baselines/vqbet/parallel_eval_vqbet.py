@@ -265,6 +265,8 @@ class ParallelEvalScheduler:
             if a.frozen_backbone_adapter_ln:
                 cmd.append("--frozen-backbone-adapter-ln")
 
+        if a.normalization_mode != "auto":
+            cmd.extend(["--normalization-mode", a.normalization_mode])
         return cmd
 
     # ── stream output ─────────────────────────────────────────────────────────
@@ -508,6 +510,7 @@ def parse_args():
     g2.add_argument("--single-arm",        action="store_true", default=False)
     g2.add_argument("--human-root",        type=str,   default="demos")
     g2.add_argument("--sim-root",          type=str,   default="demos")
+    g2.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     g2.add_argument("--sim-config",        type=str,
                     default="examples/baselines/lerobot_dataset/config/sim_config.json")
     g2.add_argument("--human-config",      type=str,

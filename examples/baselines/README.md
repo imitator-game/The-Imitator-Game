@@ -36,6 +36,50 @@ This folder contains the code for all baselines in the Imitator Game benchmark. 
 - **Experiment scripts**: every reported number in the paper is produced by a launcher under `exp_scripts/`. Set the environment variables and paths listed at the top of each launcher before running it.
 - **Splits**: configs named `<kind>_train_config_{15,30,45}.json` are the 15/30/45-task training splits; `*_test_config_seen.json`, `*_test_config_unseen.json`, and the `eval/exp_list/*.txt` env lists are the seen/unseen evaluation splits.
 
+## Normalization for unseen tasks
+
+ACT, Diffusion Policy, VQ-BeT, UniSkill's conditional diffusion policy, XSkill
+stage 2, RDT (LoRA and scratch), π0/π0.5 JAX, OpenVLA-OFT and the baseline
+template support both normalization modes. This includes the ACT and
+Diffusion Policy single-task entry points.
+
+Zero-WAM already fits one global state/action `q01/q99` file over its selected
+training manifest and restores that file from the checkpoint for evaluation.
+It therefore does not use an unseen task's repository stats when the native
+action-space file is present. Its legacy checkpoint path without that file
+continues to use the repository normalizer. Astra has no policy training,
+LeRobot action normalization, or task-statistics dependency. It runs the
+frozen tool-and-IK evaluation workflow and needs no normalization change.
+
+- `shared` fits one set of state and action bounds across the frames of the
+  selected training episodes. The policy applies the same bounds for both seen
+  and unseen tasks, including when converting actions to robot units.
+- `per_task` uses each task repository's metadata stats, including the
+  evaluation task's stats during rollout.
+- `auto` defaults to shared bounds for new training and follows the saved
+  normalization when resuming or evaluating a checkpoint. Legacy checkpoints
+  without shared bounds use per-task stats. Explicit modes must match the
+  checkpoint used for resume or evaluation.
+
+Use `--normalization-mode shared|per_task|auto` in the Python entry points,
+`normalization_mode=shared` for XSkill stage 2's Hydra configuration, or
+`NORMALIZATION_MODE=shared` with the experiment shell launchers.
+
+Keep `normalization_stats.json` with directory-format checkpoints. For π,
+the file is in the run directory alongside the numbered checkpoints.
+VQ-BeT follows the normalization saved with its pretrained VQ-VAE. OpenVLA
+follows the normalization recorded by its feature cache. Use a new cache
+directory to precompute features with shared stats when the existing cache
+uses per-task stats. Shared bounds preserve the training scale on unseen
+tasks. Unseen states can still fall outside the training quantiles and get
+clipped.
+
+GR00T fits absolute and relative stats on the selected episodes by default
+for new IG fine-tuning runs. It aggregates within each embodiment and
+evaluation uses the saved processor. Use
+`--fit-stats-on-selected-episodes False` or `NORMALIZATION_MODE=per_task` on the
+training launcher for the legacy repository-level statistics.
+
 ## Citation
 
 If you use any of these baselines, cite the original paper in addition to the Imitator Game paper. Each baseline directory provides its own BibTeX entry under the "Citation" section of its `README.md`.

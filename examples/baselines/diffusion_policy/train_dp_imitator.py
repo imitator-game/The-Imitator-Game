@@ -44,6 +44,10 @@ from examples.baselines.lerobot_dataset.lerobot_paired_dataset import (
     InputMode,
     get_collate_fn,
 )
+from examples.baselines.lerobot_dataset.normalizer import (
+    NormalizationMode,
+    configure_training_normalization,
+)
 from examples.baselines.encoders.obs_encoder import (
     ObservationEncoder,
     ObsEncoderConfig,
@@ -185,6 +189,8 @@ class TrainingArgs:
     # ── Checkpointing ─────────────────────────────────────────────────────────
     resume_from:        Optional[str] = None
     reset_lr_scheduler: bool = False
+    normalization_mode: NormalizationMode = "auto"
+    """Use shared training stats for a new run in auto mode, or resume the saved mode."""
 
 
 # ============================================================================
@@ -663,7 +669,8 @@ def evaluate(n, agent, eval_envs, eval_kwargs, evaluate_processor, progress_bar=
 
 
 def save_checkpoint(path, iteration, agent, optimizer, lr_scheduler,
-                    best_eval_metrics, args=None, epoch=None):
+                    best_eval_metrics, args=None, epoch=None,
+                    normalization_stats=None):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     ckpt = {
         "iteration":               iteration,
@@ -676,12 +683,13 @@ def save_checkpoint(path, iteration, agent, optimizer, lr_scheduler,
         ckpt["epoch"] = epoch
     if args is not None:
         ckpt["args"] = vars(args)
+    if normalization_stats is not None:
+        ckpt["normalization_stats"] = normalization_stats
     torch.save(ckpt, path)
 
 
-def load_checkpoint(path, agent, optimizer, lr_scheduler, scaler, device,
+def load_checkpoint(path, ckpt, agent, optimizer, lr_scheduler, scaler, device,
                     new_total_steps=None):
-    ckpt = torch.load(path, map_location="cpu", weights_only=False)
     agent_sd = ckpt.get("agent_state_dict") or ckpt.get("agent")
     if agent_sd is not None:
         agent.load_state_dict(agent_sd, strict=False)
@@ -756,6 +764,10 @@ def train():
     writer = SummaryWriter(f"runs/{run_name}")
 
     _num_frames = args.task_num_frames
+    resume_checkpoint = None
+    if args.resume_from and os.path.exists(args.resume_from):
+        resume_checkpoint = torch.load(args.resume_from, map_location="cpu", weights_only=False)
+
     dataset_config = PairedDatasetConfig(
         human_root=args.human_root, sim_root=args.sim_root,
         robot_root=args.robot_root, task_mapping_file=args.task_mapping_file,
@@ -775,8 +787,14 @@ def train():
     if args.data_source == "robot":
         from examples.baselines.lerobot_dataset.lerobot_paired_dataset import HumanRobotPairedDataset
         dataset = HumanRobotPairedDataset(dataset_config)
+        trajectory_dataset = dataset.robot_dataset
     else:
         dataset = HumanSimPairedDataset(dataset_config)
+        trajectory_dataset = dataset.sim_dataset
+
+    normalization_stats = configure_training_normalization(
+        trajectory_dataset, resume_checkpoint, mode=args.normalization_mode
+    )
 
     if not args.no_eval:
         from examples.baselines.lerobot_dataset.evaluate_processor import (
@@ -792,9 +810,11 @@ def train():
                 human_video_backend=args.video_backend, human_fps=args.fps,
                 sim_root=args.sim_root, sim_split="train",
                 sim_dataset_file=args.sim_dataset_file,
+                normalization_stats=normalization_stats,
                 sim_task_description_file=args.sim_task_description_file,
                 sim_state_type=args.state_type, sim_single_arm=args.single_arm,
                 normalization_method="bounds_q99",
+                task_mapping_file=args.task_mapping_file,
             ))
     else:
         evaluate_processor = None
@@ -864,12 +884,13 @@ def train():
     start_epoch       = 0
     best_eval_metrics = defaultdict(float)
 
-    if args.resume_from and os.path.exists(args.resume_from):
+    if resume_checkpoint is not None:
         start_iteration, start_epoch, best_eval_metrics = load_checkpoint(
-            args.resume_from, agent, optimizer, lr_scheduler, scaler, device,
+            args.resume_from, resume_checkpoint, agent, optimizer, lr_scheduler, scaler, device,
             new_total_steps=(None if not args.reset_lr_scheduler
                              else args.total_epochs * num_batches_per_epoch),
         )
+        del resume_checkpoint
 
     lora_rank = getattr(args, "frozen_backbone_lora_rank", 0)
     print(f"\nStarting training  (backend: {args.task_encoder_type}"
@@ -942,14 +963,16 @@ def train():
                         save_checkpoint(
                             f"runs/{run_name}/checkpoints/best_model.pt",
                             iteration, agent, optimizer, lr_scheduler,
-                            best_eval_metrics, args, epoch)
+                            best_eval_metrics, args, epoch,
+                            normalization_stats=normalization_stats)
                 agent.train()
 
             if epoch % args.save_epoch_freq == 0 and epoch > 0:
                 save_checkpoint(
                     f"runs/{run_name}/checkpoints/epoch_{epoch}.pt",
                     iteration, agent, optimizer, lr_scheduler,
-                    best_eval_metrics, args, epoch)
+                    best_eval_metrics, args, epoch,
+                    normalization_stats=normalization_stats)
 
     else:
         pbar = tqdm(total=args.total_iters - start_iteration)
@@ -980,6 +1003,7 @@ def train():
         f"runs/{run_name}/checkpoints/final_model.pt",
         iteration, agent, optimizer, lr_scheduler, best_eval_metrics, args,
         args.total_epochs if args.use_epoch_training else None,
+        normalization_stats=normalization_stats,
     )
     print(f"\nTraining complete.  Best metrics: {dict(best_eval_metrics)}")
 

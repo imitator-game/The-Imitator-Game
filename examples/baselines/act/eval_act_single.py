@@ -41,7 +41,9 @@ from examples.baselines.act.act.single_task_eval_utils import (
     print_summary,
 )
 
-from examples.baselines.lerobot_dataset.normalizer import ActionNormalizer
+from examples.baselines.lerobot_dataset.normalizer import (
+    ActionNormalizer, NORMALIZATION_MODES, checkpoint_normalization_stats, validate_shared_stats,
+)
 from examples.baselines.lerobot_dataset.trajectory_metrics import (
     TrajectoryMetrics,
     GTTrajectoryProvider,
@@ -92,9 +94,9 @@ class SingleTaskNormalizer:
         state_type: str = "qpos",
         single_arm: bool = False,
         normalization_method: str = "bounds_q99",
+        normalization_stats=None,
     ):
         import json, os
-        from examples.baselines.lerobot_dataset.lerobot_dataset import LeRobotDatasetMetadata
 
         self.normalizer = ActionNormalizer()
         self.method = normalization_method
@@ -103,6 +105,16 @@ class SingleTaskNormalizer:
             state_type,
             ("observation.qpos_gripper_states", "action.qpos_gripper_actions"),
         )
+
+        self._repo_to_idx = {}
+        if normalization_stats is not None:
+            validate_shared_stats(normalization_stats, state_key, action_key)
+            self.normalizer.add_dataset_stats(
+                0, "training", normalization_stats, state_key, action_key, single_arm
+            )
+            return
+
+        from examples.baselines.lerobot_dataset.lerobot_dataset import LeRobotDatasetMetadata
 
         with open(sub_config) as f:
             dataset_configs = json.load(f)
@@ -169,7 +181,7 @@ def load_checkpoint(ckpt_path: str, args_override, device: torch.device):
     agent = ACTSingleTaskAgent(ta, device)
     agent.load_state_dict(ckpt["agent_state_dict"], strict=True)
     agent.eval()
-    return agent, ta
+    return agent, ta, checkpoint_normalization_stats(ckpt, args_override.normalization_mode)
 
 
 # =============================================================================
@@ -189,6 +201,7 @@ def evaluate_episode(
     env_id: str = "",
 ) -> Dict[str, np.ndarray]:
     """Run *n* episodes and return per-episode metric arrays."""
+    dataset_idx = normalizer.resolve_idx(env_id)
     query_frequency = train_args.pred_horizon   # always from checkpoint
     num_envs        = eval_envs.num_envs
 
@@ -228,13 +241,13 @@ def evaluate_episode(
                 raise KeyError(f"obs has neither 'state' nor 'states'. Keys: {list(obs)}")
 
             rgb   = normalizer.normalize_rgb(rgb_obs)
-            state = normalizer.normalize_state(state_obs)
+            state = normalizer.normalize_state(state_obs, dataset_idx)
 
             if ts % query_frequency == 0:
                 actions_to_take = agent.get_action(rgb, state)
 
             raw_action = actions_to_take[:, ts % query_frequency]
-            _action    = normalizer.denormalize_action(raw_action)
+            _action    = normalizer.denormalize_action(raw_action, dataset_idx)
 
             if args.sim_backend == "physx_cpu":
                 _action = _action.cpu().numpy()
@@ -421,6 +434,7 @@ def evaluate_single_env(
 def parse_args():
     p = argparse.ArgumentParser("eval_act_single")
     p.add_argument("--checkpoint",   required=True)
+    p.add_argument("--normalization-mode", choices=NORMALIZATION_MODES, default="auto")
     p.add_argument("--sub-config",   required=True,
                    help="Sub-config JSON with env list and GT trajectories")
     p.add_argument("--sim-root",     default="./data/sim")
@@ -462,13 +476,14 @@ def main():
 
     # ── checkpoint ────────────────────────────────────────────────────────────
     print(f"\n📦 Loading checkpoint: {args.checkpoint}")
-    agent, train_args = load_checkpoint(args.checkpoint, args, device)
+    agent, train_args, normalization_stats = load_checkpoint(args.checkpoint, args, device)
     agent.to(device)
     normalizer = SingleTaskNormalizer(
         sub_config=args.sub_config,
         sim_root=args.sim_root,
         state_type=train_args.state_type,
         single_arm=getattr(train_args, "single_arm", False),
+        normalization_stats=normalization_stats,
     )
     print(f"   pred_horizon={train_args.pred_horizon}  state_type={train_args.state_type}")
 

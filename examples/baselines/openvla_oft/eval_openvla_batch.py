@@ -70,6 +70,7 @@ def parse_args():
                         default="examples/baselines/lerobot_dataset/task_desc/sim_desc.json")
     parser.add_argument("--task_mapping_file", default="examples/baselines/lerobot_dataset/task_mapping.json")
     parser.add_argument("--sim_root", default="data")
+    parser.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     parser.add_argument("--sim_dataset_file", default=None)
     parser.add_argument("--eval_sim_task_ids", default=None,
                         help="Comma-separated sim_task_id list matching num_eval_envs.")

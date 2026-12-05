@@ -31,6 +31,7 @@ from tqdm import tqdm
 import pandas as pd
 
 from examples.baselines.lerobot_dataset.lerobot_paired_dataset import InputMode
+from examples.baselines.lerobot_dataset.normalizer import resolve_normalization_mode
 from examples.baselines.lerobot_dataset.evaluate_processor import (
     HumanVideoSimEvaluateProcessor,
     HumanVideoSimEvaluateProcessorConfig,
@@ -435,6 +436,10 @@ def parse_args():
     # Data configs
     parser.add_argument("--sim-config",     type=str,
                         default="examples/baselines/lerobot_dataset/config/sim_config.json")
+    parser.add_argument("--train-sim-config", type=str,
+                        help="Override the task stats manifest in per_task mode.")
+    parser.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"),
+                        default="auto", help="Use the checkpoint's normalization mode in auto.")
     parser.add_argument("--human-config",   type=str,
                         default="examples/baselines/lerobot_dataset/config/human_config.json")
     parser.add_argument("--task-mapping",   type=str,
@@ -581,6 +586,9 @@ def load_agent_from_checkpoint(checkpoint_path: str, args, device: torch.device)
     from examples.baselines.act.train_act_imitator import ACTAgent, TrainingArgs
 
     ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    normalization_mode = resolve_normalization_mode(
+        getattr(args, "normalization_mode", "auto"), ckpt
+    )
     saved = ckpt.get("args", {})
     if not isinstance(saved, dict):
         saved = vars(saved)
@@ -667,6 +675,8 @@ def load_agent_from_checkpoint(checkpoint_path: str, args, device: torch.device)
         "single_arm":       training_args.single_arm,
         "pred_horizon":     training_args.pred_horizon,
         "obs_horizon":      training_args.obs_horizon,
+        "normalization_stats": ckpt.get("normalization_stats"),
+        "normalization_mode": normalization_mode,
     }
     return agent, model_config
 
@@ -863,7 +873,9 @@ def main():
     device = torch.device(args.device)
     agent, model_config = load_agent_from_checkpoint(args.checkpoint, args, device)
 
-    # ── Evaluation processor ──────────────────────────────────────────────────    print("\n📹 Setting up evaluation processor...")
+    normalization_stats = model_config["normalization_stats"]
+    stats_manifest = args.train_sim_config or args.sim_config
+    print(f"Normalization mode: {model_config['normalization_mode']}")
     evaluate_processor = HumanVideoSimEvaluateProcessor(
         HumanVideoSimEvaluateProcessorConfig(
             human_root=args.human_root,
@@ -878,7 +890,8 @@ def main():
             human_fps=30,
             sim_root=args.sim_root,
             sim_split="train",
-            sim_dataset_file=args.sim_config,
+            sim_dataset_file=stats_manifest,
+            normalization_stats=normalization_stats,
             sim_task_description_file=args.sim_task_desc,
             sim_state_type=model_config.get("state_type", args.state_type),
             sim_single_arm=model_config.get("single_arm", args.single_arm),

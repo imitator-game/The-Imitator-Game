@@ -4,6 +4,14 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+case "$NORMALIZATION_MODE" in
+  auto) stats_args=() ;;
+  shared) stats_args=(--fit-stats-on-selected-episodes True) ;;
+  per_task) stats_args=(--fit-stats-on-selected-episodes False) ;;
+  *) echo "Invalid NORMALIZATION_MODE: $NORMALIZATION_MODE" >&2; exit 2 ;;
+esac
+
 GPU_45="${GPU_45:-0}"
 GPU_30="${GPU_30:-1}"
 GPU_15="${GPU_15:-2}"
@@ -21,6 +29,7 @@ run_gr00t() {
     --shard-size 1024 \
     --action-horizon 16)"
   CUDA_VISIBLE_DEVICES="$gpu" python -m gr00t.experiment.launch_finetune \
+    "${stats_args[@]}" \
     --embodiment-tag NEW_EMBODIMENT \
     --human-config-path "$human_dataset_file" \
     --sim-config-path "$sim_dataset_file" \
@@ -46,16 +55,18 @@ run_gr00t() {
     --dataset-path "$SIM_ROOT"
 }
 
-python scripts/gr00t_prepare_stats.py \
-  --human-config-path examples/baselines/lerobot_dataset/config/exp_configs/human_train_config_45.json \
-  --sim-config-path examples/baselines/lerobot_dataset/config/exp_configs/sim_train_config_45.json \
-  --human-config-path examples/baselines/lerobot_dataset/config/exp_configs/human_train_config_30.json \
-  --sim-config-path examples/baselines/lerobot_dataset/config/exp_configs/sim_train_config_30.json \
-  --human-config-path examples/baselines/lerobot_dataset/config/exp_configs/human_train_config_15.json \
-  --sim-config-path examples/baselines/lerobot_dataset/config/exp_configs/sim_train_config_15.json \
-  --dataset-path "$SIM_ROOT" \
-  --lerobot-version v3 \
-  --embodiment-tag NEW_EMBODIMENT
+if [[ "$NORMALIZATION_MODE" == per_task ]]; then
+  python scripts/gr00t_prepare_stats.py \
+    --human-config-path examples/baselines/lerobot_dataset/config/exp_configs/human_train_config_45.json \
+    --sim-config-path examples/baselines/lerobot_dataset/config/exp_configs/sim_train_config_45.json \
+    --human-config-path examples/baselines/lerobot_dataset/config/exp_configs/human_train_config_30.json \
+    --sim-config-path examples/baselines/lerobot_dataset/config/exp_configs/sim_train_config_30.json \
+    --human-config-path examples/baselines/lerobot_dataset/config/exp_configs/human_train_config_15.json \
+    --sim-config-path examples/baselines/lerobot_dataset/config/exp_configs/sim_train_config_15.json \
+    --dataset-path "$SIM_ROOT" \
+    --lerobot-version v3 \
+    --embodiment-tag NEW_EMBODIMENT
+fi
 
 run_gr00t "$GPU_45" 45 examples/baselines/lerobot_dataset/config/exp_configs/human_train_config_45.json examples/baselines/lerobot_dataset/config/exp_configs/sim_train_config_45.json 10 &
 run_gr00t "$GPU_30" 30 examples/baselines/lerobot_dataset/config/exp_configs/human_train_config_30.json examples/baselines/lerobot_dataset/config/exp_configs/sim_train_config_30.json 10 &

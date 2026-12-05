@@ -39,6 +39,13 @@ The recorded main experiment is **200 episodes, 112 native successes (56%)** und
 
 The model does not receive native success/reward, object truth, simulator source, evaluator traces, task annotations, other episodes or a textual task name. The extra camera/calibration/IK interface is an intentional GPT baseline setting, not the joint-action interface of Zero-WAM.
 
+## Normalization
+
+Astra has no policy training or LeRobot state/action normalization. It sends
+absolute end-effector targets to the frozen runtime, while the host applies
+robot-only IK and executes the resulting controls. Unseen-task rollouts do not
+load task `meta/stats.json` files.
+
 ## Reproduce the frozen runtime
 
 Run commands from the repository root. Use the existing Linux simulator environment and frozen handoff archive; no training weights are required. The archive supplies the recorded simulator source, robot assets, GPT-as-Policy app-server dependency and pinned Codex CLI 0.155.1 toolchain. Its files are hash-checked. Packaging this code on the current repository main branch does **not** mean the October 31 experiment used the current simulator revision.

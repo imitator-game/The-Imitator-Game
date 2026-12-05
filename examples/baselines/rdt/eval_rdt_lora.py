@@ -27,6 +27,10 @@ from examples.baselines.rdt.utils.make_env import make_eval_envs
 from examples.baselines.rdt.utils.eval import evaluate
 from examples.baselines.rdt.utils.precomputed_lang_loader import PrecomputedLangEmbedding
 from examples.baselines.rdt.utils.precomputed_vl_loader import PrecomputedVLFeatures
+from examples.baselines.lerobot_dataset.normalizer import (
+    NormalizationMode,
+    checkpoint_normalization_stats,
+)
 from examples.baselines.lerobot_dataset.trajectory_metrics import (
     GTTrajectoryProvider,
     TrajectoryMetrics,
@@ -186,6 +190,7 @@ class StrictPrecomputedTextCache:
 
 @dataclass
 class EvalArgs:
+    normalization_mode: NormalizationMode = "auto"
     # Checkpoint
     checkpoint_path: str
     """Path to model checkpoint (e.g., runs/experiment/checkpoints/best.pt)"""
@@ -714,9 +719,16 @@ if __name__ == "__main__":
         f"lr_mirror_robot_pose={args.eval_lr_mirror_robot_pose}"
     )
 
-    if args.load_model_config_from_ckpt and os.path.exists(args.checkpoint_path):
-        checkpoint = torch.load(args.checkpoint_path, map_location="cpu", weights_only=False)
-        ckpt_args = checkpoint.get("args")
+    normalization_stats = None
+    checkpoint_metadata = {}
+    if (args.use_lerobot or args.load_model_config_from_ckpt) and os.path.isfile(args.checkpoint_path):
+        checkpoint_metadata = torch.load(args.checkpoint_path, map_location="cpu", weights_only=False)
+    if args.use_lerobot:
+        normalization_stats = checkpoint_normalization_stats(
+            checkpoint_metadata, args.normalization_mode
+        )
+    if args.load_model_config_from_ckpt:
+        ckpt_args = checkpoint_metadata.get("args")
         if isinstance(ckpt_args, dict):
             model_keys = {
                 "obs_horizon",
@@ -751,6 +763,8 @@ if __name__ == "__main__":
                 args.use_precomputed_vl_features = True
             print(f"[ckpt] loaded model config from {args.checkpoint_path}")
 
+    del checkpoint_metadata
+
     # Set seeds
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -774,7 +788,14 @@ if __name__ == "__main__":
             # TODO: wire depth into RDT (vision encoder expects RGB-only today).
             include_depth = False
 
-        if args.lerobot_use_paired_dataset:
+        shared_online = (
+            normalization_stats is not None and args.lerobot_eval_online
+            and args.lerobot_use_eval_processor
+        )
+        normalization_method = "bounds_q99"
+        if shared_online:
+            lerobot_sim_dataset = None
+        elif args.lerobot_use_paired_dataset:
             from examples.baselines.lerobot_dataset.lerobot_paired_dataset import (
                 HumanSimPairedDataset,
                 PairedDatasetConfig,
@@ -842,6 +863,12 @@ if __name__ == "__main__":
                 "act_dim": lerobot_dataset.action_dim,
             }
 
+        if lerobot_sim_dataset is not None:
+            normalization_method = lerobot_sim_dataset.config.normalization_method
+            state_dim = lerobot_sim_dataset.state_dim
+            state_normalizer = lerobot_sim_dataset.normalizer
+            if normalization_stats is not None:
+                state_normalizer.set_shared_stats(normalization_stats)
         if args.lerobot_eval_online and args.lerobot_use_eval_processor:
             from examples.baselines.lerobot_dataset.evaluate_processor import (
                 HumanVideoSimEvaluateProcessor,
@@ -863,11 +890,23 @@ if __name__ == "__main__":
                     sim_dataset_file=args.lerobot_sim_dataset_file,
                     sim_task_description_file=args.lerobot_sim_task_description_file,
                     sim_state_type=args.lerobot_state_type,
+                    normalization_stats=normalization_stats,
                     sim_single_arm=False,
-                    normalization_method=lerobot_sim_dataset.config.normalization_method,
+                    normalization_method=normalization_method,
                     task_mapping_file=args.lerobot_task_mapping_file,
                 )
             )
+
+            if shared_online:
+                state_key, action_key = eval_processor._resolve_state_action_keys()
+                state_dim = len(normalization_stats[state_key]["q01"])
+                state_normalizer = eval_processor.normalizer
+                action_denorm = {
+                    "normalizer": state_normalizer,
+                    "dataset_idx": 0,
+                    "method": normalization_method,
+                    "act_dim": len(normalization_stats[action_key]["q01"]),
+                }
 
         def _load_paired_eval_prompts_for_env(sim_task_id: str) -> list[str]:
             if eval_processor is not None:
@@ -918,7 +957,7 @@ if __name__ == "__main__":
             dtw_dataset_idx = dataset_idx_for_eval
             dtw_provider, traj_metrics = _build_trajectory_metrics(
                 args,
-                normalizer=lerobot_sim_dataset.normalizer,
+                normalizer=state_normalizer,
             )
 
     # Setup environment
@@ -986,9 +1025,9 @@ if __name__ == "__main__":
                     env,
                     ["zed2i"],
                     state_type=args.lerobot_state_type,
-                    expected_state_dim=lerobot_sim_dataset.state_dim,
-                    state_normalizer=lerobot_sim_dataset.normalizer,
-                    normalization_method=lerobot_sim_dataset.config.normalization_method,
+                    expected_state_dim=state_dim,
+                    state_normalizer=state_normalizer,
+                    normalization_method=normalization_method,
                     dataset_idx=dataset_idx_for_eval,
                     image_size=tuple(args.lerobot_image_size),
                     depth=include_depth,

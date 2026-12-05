@@ -12,7 +12,7 @@ from examples.baselines.lerobot_dataset.lerobot_human_dataset import (
     HumanVideoDataset,
     decode_depth
 )
-from examples.baselines.lerobot_dataset.normalizer import ActionNormalizer
+from examples.baselines.lerobot_dataset.normalizer import ActionNormalizer, validate_shared_stats
 
 try:
     from examples.baselines.lerobot_dataset.lerobot_dataset import LeRobotDatasetMetadata
@@ -49,6 +49,7 @@ class HumanVideoSimEvaluateProcessorConfig:
     task_mapping_file: Optional[str] = "examples/baselines/lerobot_dataset/task_mapping.json"
 
     vla: bool = False  
+    normalization_stats: Optional[Dict] = None
 
 
 class HumanVideoSimEvaluateProcessor:
@@ -87,7 +88,7 @@ class HumanVideoSimEvaluateProcessor:
         self.sim_task_to_dataset_idx: Dict[str, int] = {}
         self._load_sim_normalizer()
 
-        with open(config.task_mapping_file, 'r') as f:
+        with open(self.config.task_mapping_file, 'r') as f:
             task_mappings = json.load(f)
         self.task_mappings = task_mappings.get("task_mappings", [])
 
@@ -105,7 +106,7 @@ class HumanVideoSimEvaluateProcessor:
             additional_targets['depth'] = 'image'
 
         self.spatial_transform = A.Compose([
-            A.Resize(height=self.config.human_image_size[0], width=config.human_image_size[1], p=1.0),
+            A.Resize(height=self.config.human_image_size[0], width=self.config.human_image_size[1], p=1.0),
         ], additional_targets=additional_targets)
 
         self.rgb_transform = A.Compose([
@@ -122,6 +123,19 @@ class HumanVideoSimEvaluateProcessor:
         raise ValueError(f"Unknown sim_state_type: {self.config.sim_state_type}")
 
     def _load_sim_normalizer(self) -> None:
+        state_key, action_key = self._resolve_state_action_keys()
+        if self.config.normalization_stats is not None:
+            validate_shared_stats(self.config.normalization_stats, state_key, action_key)
+            self.normalizer.add_dataset_stats(
+                dataset_idx=0,
+                repo_id="training",
+                stats=self.config.normalization_stats,
+                state_key=state_key,
+                action_key=action_key,
+                single_arm=self.config.sim_single_arm,
+            )
+            return
+
         if LeRobotDatasetMetadata is None:
             raise ImportError("LeRobotDatasetMetadata is not available. Please install lerobot.")
         if not self.config.sim_dataset_file or not os.path.exists(self.config.sim_dataset_file):
@@ -130,13 +144,11 @@ class HumanVideoSimEvaluateProcessor:
         with open(self.config.sim_dataset_file, "r") as f:
             dataset_configs = json.load(f)
 
-        state_key, action_key = self._resolve_state_action_keys()
-
         for idx, ds_cfg in enumerate(dataset_configs):
             repo_id = ds_cfg.get("repo_id")
             ds_root = os.path.join(self.config.sim_root, ds_cfg.get("root"))
 
-            # Load metadata only (stats/info/tasks) without loading dataset frames
+            # Legacy normalization uses the metadata of the configured tasks.
             meta = LeRobotDatasetMetadata(repo_id=repo_id, root=ds_root)
 
             self.normalizer.add_dataset_stats(
@@ -155,6 +167,8 @@ class HumanVideoSimEvaluateProcessor:
                 self.sim_task_to_dataset_idx[base_name] = idx
 
     def _resolve_dataset_idx(self, sim_task_id) -> int:
+        if self.config.normalization_stats is not None:
+            return 0
         if isinstance(sim_task_id, int):
             if sim_task_id < 0 or sim_task_id >= len(self.repo_id_to_dataset_idx):
                 raise ValueError(f"Invalid dataset_idx: {sim_task_id}")

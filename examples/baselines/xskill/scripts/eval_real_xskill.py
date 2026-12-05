@@ -43,6 +43,7 @@ import hydra
 import re
 from omegaconf import OmegaConf
 
+from examples.baselines.lerobot_dataset.normalizer import checkpoint_normalization_stats
 from xskill.model.diffusion_model import get_resnet, replace_bn_with_gn
 from xskill.model.encoder import ResnetConv
 
@@ -854,6 +855,9 @@ def load_agent_from_checkpoint(
         "image_size": list(cfg_dict.get("image_size", getattr(args, "image_size", [224, 224]))),
         "state_type": str(cfg_dict.get("state_type", getattr(args, "state_type", "qpos"))),
         "single_arm": bool(cfg_dict.get("single_arm", getattr(args, "single_arm", False))),
+        "normalization_stats": checkpoint_normalization_stats(
+            ckpt, getattr(args, "normalization_mode", "auto")
+        ),
     }
 
     print(

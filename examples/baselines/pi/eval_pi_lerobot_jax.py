@@ -18,6 +18,10 @@ from examples.baselines.lerobot_dataset.evaluate_processor import (
     HumanVideoSimEvaluateProcessor,
     HumanVideoSimEvaluateProcessorConfig,
 )
+from examples.baselines.lerobot_dataset.normalizer import (
+    checkpoint_normalization_stats,
+    load_normalization_metadata,
+)
 from examples.baselines.lerobot_dataset.trajectory_metrics import (
     GTTrajectoryProvider,
     TrajectoryMetrics,
@@ -74,6 +78,7 @@ def parse_args():
 
     parser.add_argument("--sim_root", type=str, default="/path/to/sim_root")
     parser.add_argument("--sim_split", type=str, default="train")
+    parser.add_argument("--normalization-mode", choices=("auto", "shared", "per_task"), default="auto")
     parser.add_argument("--sim_dataset_file", type=str, default="examples/baselines/lerobot_dataset/config/sim_config.json")
     parser.add_argument("--sim_task_desc_file", type=str, default="examples/baselines/lerobot_dataset/task_desc/sim_desc.json")
     parser.add_argument("--sim_state_type", type=str, default="qpos")
@@ -185,6 +190,16 @@ def _load_model(args):
     return model, restored_step
 
 
+def load_pi_normalization_stats(checkpoint_path, normalization_mode="auto"):
+    checkpoint = Path(checkpoint_path)
+    if checkpoint.name == "params":
+        checkpoint = checkpoint.parent
+    metadata = load_normalization_metadata(checkpoint)
+    if not metadata and checkpoint.name.isdigit():
+        metadata = load_normalization_metadata(checkpoint.parent)
+    return checkpoint_normalization_stats(metadata, normalization_mode)
+
+
 def _build_evaluator(args, processor: AutoProcessor):
     evaluate_processor_config = HumanVideoSimEvaluateProcessorConfig(
         human_root=args.human_root,
@@ -202,6 +217,7 @@ def _build_evaluator(args, processor: AutoProcessor):
         sim_dataset_file=args.sim_dataset_file,
         sim_task_description_file=args.sim_task_desc_file,
         sim_state_type=args.sim_state_type,
+        normalization_stats=load_pi_normalization_stats(args.checkpoint_path, args.normalization_mode),
         task_mapping_file=args.task_mapping_file,
         vla=args.vla,
     )

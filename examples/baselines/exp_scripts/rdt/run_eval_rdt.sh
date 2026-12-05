@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+NORMALIZATION_MODE="${NORMALIZATION_MODE:-auto}"
+
 GPU_45="${GPU_45:-0}"
 GPU_30="${GPU_30:-1}"
 GPU_15="${GPU_15:-2}"
@@ -87,6 +89,7 @@ run_rdt_eval() {
 
   local cmd=(
     python -m examples.baselines.rdt.parallel_eval_rdt
+    --normalization-mode "$NORMALIZATION_MODE"
     --checkpoint_path "$checkpoint"
     --eval_module examples.baselines.rdt.eval_rdt_lora
     --output_name "$out_name"

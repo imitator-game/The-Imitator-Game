@@ -25,6 +25,10 @@ from tqdm import tqdm
 
 from mani_skill.utils.wrappers.flatten import FlattenRGBDObservationWrapper
 from examples.baselines.lerobot_dataset.lerobot_paired_dataset import InputMode
+from examples.baselines.lerobot_dataset.normalizer import (
+    NORMALIZATION_MODES,
+    checkpoint_normalization_stats,
+)
 from examples.baselines.lerobot_dataset.evaluate_processor import (
     HumanVideoSimEvaluateProcessor,
     HumanVideoSimEvaluateProcessorConfig,
@@ -47,6 +51,7 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--eval-config", required=True)          # env list .txt
     p.add_argument("--checkpoint", required=True)           # final_model.pt
+    p.add_argument("--normalization-mode", choices=NORMALIZATION_MODES, default="auto")
     p.add_argument("--output-dir", required=True)
     p.add_argument("--human-root", default="demos/demo_data")
     p.add_argument("--sim-root", default="demos/imitator_data")
@@ -66,9 +71,9 @@ def parse_args():
     return p.parse_args()
 
 
-def load_agent(checkpoint_path: str, device: torch.device):
+def load_agent(checkpoint_path: str, device: torch.device, normalization_mode="auto"):
     """Rebuild the agent from the training args stored in the checkpoint."""
-    from examples.baselines.template.train_template_imitator import TemplateAgent, TrainingArgs
+    from examples.baselines._template.train_template_imitator import TemplateAgent, TrainingArgs
     ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     train_args = TrainingArgs()
     for key, value in ckpt.get("args", {}).items():
@@ -86,6 +91,7 @@ def load_agent(checkpoint_path: str, device: torch.device):
         "single_arm": train_args.single_arm,
         "pred_horizon": train_args.pred_horizon,
         "obs_horizon": train_args.obs_horizon,
+        "normalization_stats": checkpoint_normalization_stats(ckpt, normalization_mode),
     }
     return agent, model_config
 
@@ -103,6 +109,7 @@ def build_evaluate_processor(args, model_config: Dict):
         human_video_backend="torchcodec", human_fps=30,
         sim_root=args.sim_root, sim_split="train",
         sim_dataset_file=args.sim_config,
+        normalization_stats=model_config["normalization_stats"],
         sim_task_description_file=args.sim_task_desc,
         sim_state_type=model_config["state_type"],
         sim_single_arm=model_config["single_arm"],
@@ -178,7 +185,7 @@ def main():
         print("All environments already evaluated.")
         return
 
-    agent, model_config = load_agent(args.checkpoint, device)
+    agent, model_config = load_agent(args.checkpoint, device, args.normalization_mode)
     evaluate_processor = build_evaluate_processor(args, model_config)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     json_path = output_dir / f"{eval_name}_{input_mode.value}_{ts}.json"

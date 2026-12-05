@@ -1,5 +1,115 @@
+import json
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Dict, Literal, get_args
+
+import numpy as np
 import torch
-from typing import Dict
+
+
+NormalizationMode = Literal["auto", "shared", "per_task"]
+NORMALIZATION_MODES = get_args(NormalizationMode)
+NORMALIZATION_STATS_FILE = "normalization_stats.json"
+
+
+def resolve_normalization_mode(mode: NormalizationMode, checkpoint=None):
+    """Select a new model's mode or check that a requested mode matches its checkpoint."""
+    if mode not in NORMALIZATION_MODES:
+        raise ValueError(f"Unknown normalization mode: {mode}")
+    if checkpoint is None:
+        return "shared" if mode == "auto" else mode
+
+    saved_mode = "shared" if checkpoint.get("normalization_stats") is not None else "per_task"
+    if mode != "auto" and mode != saved_mode:
+        raise ValueError(
+            f"The checkpoint uses {saved_mode} normalization, but {mode} was requested. "
+            f"Use --normalization-mode {saved_mode} or auto."
+        )
+    return saved_mode
+
+
+def checkpoint_normalization_stats(checkpoint, mode: NormalizationMode = "auto"):
+    """Read the policy bounds and reject incompatible evaluation modes."""
+    resolve_normalization_mode(mode, checkpoint)
+    return checkpoint.get("normalization_stats")
+
+
+def load_normalization_metadata(checkpoint_dir):
+    """Read stats beside a directory-format checkpoint, including legacy checkpoints."""
+    path = Path(checkpoint_dir) / NORMALIZATION_STATS_FILE
+    if not path.is_file():
+        return {}
+    with path.open() as stream:
+        return {"normalization_stats": json.load(stream)}
+
+
+def save_normalization_metadata(checkpoint_dir, stats):
+    """Save bounds alongside a directory-format checkpoint."""
+    path = Path(checkpoint_dir) / NORMALIZATION_STATS_FILE
+    if stats is None:
+        path.unlink(missing_ok=True)
+        return
+    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(stats, stream, allow_nan=False)
+            stream.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def compute_training_stats(datasets, feature_keys):
+    """Compute per-dimension bounds from the episode-filtered training tables."""
+    stats = {}
+    for key in feature_keys:
+        values = []
+        shape = tuple(datasets[0].features[key]["shape"])
+        for dataset in datasets:
+            if tuple(dataset.features[key]["shape"]) != shape:
+                raise ValueError(f"Incompatible shape for {key} in {dataset.repo_id}")
+            column = dataset.hf_dataset.with_format("numpy", columns=[key])[:][key]
+            rows = np.asarray(column, dtype=np.float32)
+            if rows.shape != (len(dataset.hf_dataset), *shape):
+                raise ValueError(f"Invalid training column {key} in {dataset.repo_id}: {rows.shape}")
+            values.append(rows)
+        pooled = np.concatenate(values, axis=0)
+        values.clear()
+        if not len(pooled) or not np.isfinite(pooled).all():
+            raise ValueError(f"Expected non-empty, finite training data for {key}")
+        minimum = pooled.min(axis=0)
+        maximum = pooled.max(axis=0)
+        quantiles = np.quantile(pooled, [0.01, 0.99], axis=0, overwrite_input=True)
+        stats[key] = {
+            "min": minimum.tolist(),
+            "max": maximum.tolist(),
+            "q01": quantiles[0].tolist(),
+            "q99": quantiles[1].tolist(),
+        }
+        del pooled
+    return stats
+
+
+def configure_training_normalization(dataset, checkpoint=None, mode: NormalizationMode = "auto"):
+    """Fit a new model's bounds or restore the scale of a resumed model."""
+    if resolve_normalization_mode(mode, checkpoint) == "per_task":
+        return None
+    if checkpoint is None:
+        stats = compute_training_stats(
+            dataset.lerobot_dataset.datasets, (dataset.state_key, dataset.action_key)
+        )
+    else:
+        stats = checkpoint["normalization_stats"]
+    dataset.normalizer.set_shared_stats(stats)
+    dataset.stats = stats
+    return stats
+
+
+def validate_shared_stats(stats, *feature_keys):
+    for key in feature_keys:
+        bounds = stats.get(key, {})
+        if bounds.get("q01") is None or bounds.get("q99") is None:
+            raise ValueError(f"Shared normalization has no quantile bounds for {key!r}")
 
 
 class ActionNormalizer:
@@ -12,6 +122,12 @@ class ActionNormalizer:
         """Initialize empty normalizer that will be populated with dataset stats."""
         self.dataset_stats = {}  # Maps dataset_idx -> stats_dict
         self.dataset_info = {}   # Maps dataset_idx -> {repo_id, state_key, action_key}
+
+    def set_shared_stats(self, stats: Dict) -> None:
+        """Use the same fitted bounds for every registered dataset."""
+        for info in self.dataset_info.values():
+            validate_shared_stats(stats, info["state_key"], info["action_key"])
+        self.dataset_stats = dict.fromkeys(self.dataset_stats, stats)
 
     def add_dataset_stats(
         self,

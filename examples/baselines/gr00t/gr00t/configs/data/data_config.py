@@ -73,6 +73,7 @@ class DataConfig:
 
     # Override statistics from the pretrained checkpoint
     override_pretraining_statistics: bool = False
+    fit_stats_on_selected_episodes: bool = False
 
     # General task / mode config (shared across datasets)
     mode: str = "single_turn"

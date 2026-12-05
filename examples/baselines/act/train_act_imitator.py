@@ -43,6 +43,10 @@ from examples.baselines.lerobot_dataset.lerobot_paired_dataset import (
     InputMode,
     get_collate_fn,
 )
+from examples.baselines.lerobot_dataset.normalizer import (
+    NormalizationMode,
+    configure_training_normalization,
+)
 
 
 # ============================================================================
@@ -172,6 +176,7 @@ class TrainingArgs:
     num_eval_envs:      int  = 1
     eval_temporal_agg:  bool = True
     no_eval:            bool = True
+    normalization_mode: NormalizationMode = "auto"
 
     # ── Environment ───────────────────────────────────────────────────────────
     env_id:            str  = "TwoRobotStirSpoon-v1"
@@ -660,6 +665,7 @@ def save_checkpoint(path, iteration, agent, optimizer, lr_scheduler,
         "optimizer_state_dict":    optimizer.state_dict(),
         "lr_scheduler_state_dict": lr_scheduler.state_dict(),
         "best_eval_metrics":       dict(best_eval_metrics),
+        "normalization_stats":     getattr(agent, "normalization_stats", None),
     }
     if epoch is not None:
         ckpt["epoch"] = epoch
@@ -793,6 +799,15 @@ def train():
         dataset = HumanSimPairedDataset(dataset_config)
     print(f"\nDataset size: {len(dataset)}")
 
+    normalization_checkpoint = None
+    if args.resume_from and os.path.isfile(args.resume_from):
+        payload = torch.load(args.resume_from, map_location="cpu", weights_only=False)
+        normalization_checkpoint = {"normalization_stats": payload.get("normalization_stats")}
+    trajectory_dataset = dataset.robot_dataset if args.data_source == "robot" else dataset.sim_dataset
+    normalization_stats = configure_training_normalization(
+        trajectory_dataset, normalization_checkpoint, mode=args.normalization_mode
+    )
+
     # ── Evaluation processor ──────────────────────────────────────────────────
     if not args.no_eval:
         from examples.baselines.lerobot_dataset.evaluate_processor import (
@@ -818,10 +833,13 @@ def train():
                 sim_state_type=args.state_type,
                 sim_single_arm=args.single_arm,
                 normalization_method="bounds_q99",
+                normalization_stats=normalization_stats,
             )
         )
     else:
         evaluate_processor = None
+
+    agent.normalization_stats = normalization_stats
 
     # ── DataLoader ────────────────────────────────────────────────────────────
     collate_fn = get_collate_fn(args.input_mode)

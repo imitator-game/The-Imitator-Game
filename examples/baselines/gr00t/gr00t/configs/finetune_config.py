@@ -156,6 +156,9 @@ class FinetuneConfig:
     output_dir: str = "./outputs"
     """Directory where model checkpoints, logs, and outputs are saved."""
 
+    fit_stats_on_selected_episodes: Optional[bool] = None
+    """Fit stats on the selected episodes. Fresh runs default to true; legacy resumes default to false."""
+
     resume_from_checkpoint: Optional[str] = None
     """Checkpoint directory to resume optimizer/trainer state from. If None, start a fresh run."""
 
